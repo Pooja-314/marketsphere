@@ -1,0 +1,6 @@
+# Test fixtures use obviously fake, non-production secrets; everything else is scanned with the default rules.
+[extend]
+useDefault = true
+[allowlist]
+description = "Deterministic test-only secrets"
+paths = ['''apps/api/vitest\.config\.ts''', '''apps/worker/vitest\.config\.ts''', '''apps/ai-service/tests/conftest\.py''', '''\.env\.example''', '''\.github/workflows/ci\.yml''']
