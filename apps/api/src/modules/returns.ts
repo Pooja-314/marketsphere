@@ -1,0 +1,60 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { returnRequestSchema, paginationSchema, RETURN_STATUSES } from '@marketsphere/shared';
+import { pool, query } from '../lib/db.js';
+import { ah, ok, pageMeta } from '../lib/http.js';
+import { notFound } from '../lib/errors.js';
+import { validate } from '../middleware/validate.js';
+import { authenticate, requirePermission } from '../middleware/auth.js';
+import { idempotencyKey } from '../middleware/idempotency.js';
+import { audit } from '../lib/audit.js';
+import { requestReturn, moveReturn, refundReturn } from '../services/returns.js';
+import { issueRefund } from '../services/refunds.js';
+import { loadOrderFor } from './orders.js';
+
+export const returnsRouter = Router();
+
+returnsRouter.post('/returns', authenticate, requirePermission('return:request'), validate(returnRequestSchema), ah(async (req, res) => {
+  const r = await requestReturn(req.user!.id, req.body);
+  await audit(pool, req, 'return.request', 'return', r.id, { orderId: req.body.orderId });
+  ok(res, r, 201);
+}));
+
+returnsRouter.get('/returns', authenticate, validate(paginationSchema.extend({ status: z.enum(RETURN_STATUSES).optional() }), 'query'), ah(async (req, res) => {
+  const { page, pageSize, status } = req.query as any;
+  const own = req.user!.role === 'CUSTOMER';
+  if (!own && !['SUPPORT', 'ADMIN'].includes(req.user!.role)) throw notFound();
+  const params = [status ?? null, own ? req.user!.id : null];
+  const where = `WHERE ($1::text IS NULL OR r.status = $1) AND ($2::uuid IS NULL OR r.customer_id = $2)`;
+  const total = (await query(`SELECT count(*)::int n FROM returns r ${where}`, params)).rows[0].n;
+  const rows = await query(`SELECT r.*, o.order_number, u.full_name AS customer_name,
+      (SELECT json_agg(json_build_object('orderItemId', ri.order_item_id, 'quantity', ri.quantity, 'sku', oi.sku, 'title', oi.product_title))
+         FROM return_items ri JOIN order_items oi ON oi.id = ri.order_item_id WHERE ri.return_id = r.id) AS items
+    FROM returns r JOIN orders o ON o.id = r.order_id JOIN users u ON u.id = r.customer_id ${where} ORDER BY r.created_at DESC LIMIT $3 OFFSET $4`,
+    [...params, pageSize, (page - 1) * pageSize]);
+  ok(res, rows.rows, 200, pageMeta(page, pageSize, total));
+}));
+
+const ACTIONS = { approve: 'APPROVED', reject: 'REJECTED', receive: 'RECEIVED' } as const;
+returnsRouter.patch('/returns/:id', authenticate, requirePermission('return:review'),
+  validate(z.object({ action: z.enum(['approve', 'reject', 'receive']), note: z.string().trim().max(500).optional() })), ah(async (req, res) => {
+    const r = await moveReturn(req.params.id, ACTIONS[req.body.action as keyof typeof ACTIONS], req.user!.id, req.body.note);
+    await audit(pool, req, `return.${req.body.action}`, 'return', req.params.id);
+    ok(res, r);
+  }));
+
+returnsRouter.post('/returns/:id/refund', authenticate, requirePermission('refund:issue'), ah(async (req, res) => {
+  const out = await refundReturn(req.params.id, req.user!.id);
+  if (!out.replayed) await audit(pool, req, 'refund.issue', 'refund', out.refund.id, { returnId: req.params.id, amount: out.refund.amount_minor });
+  ok(res, out.refund, out.replayed ? 200 : 201);
+}));
+
+/** Goodwill / manual refund (support). Requires Idempotency-Key: retries can never double-refund. */
+returnsRouter.post('/refunds', authenticate, requirePermission('refund:issue'),
+  validate(z.object({ orderId: z.string().uuid(), amountMinor: z.number().int().positive(), reason: z.string().trim().min(5).max(300) })), ah(async (req, res) => {
+    const key = idempotencyKey(req);
+    await loadOrderFor(req, req.body.orderId);
+    const out = await issueRefund({ ...req.body, actorId: req.user!.id, idempotencyKey: `manual:${req.user!.id}:${key}` });
+    if (!out.replayed) await audit(pool, req, 'refund.issue', 'refund', out.refund.id, { orderId: req.body.orderId, amount: req.body.amountMinor });
+    ok(res, out.refund, out.replayed ? 200 : 201);
+  }));
