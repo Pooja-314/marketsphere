@@ -7,7 +7,7 @@ CREATE TABLE documents (
   source_id TEXT NOT NULL,
   title TEXT NOT NULL,
   -- access_scope + tenant fields are applied as SQL filters BEFORE similarity ranking.
-  access_scope TEXT NOT NULL CHECK (access_scope IN ('PUBLIC','SELLER','STAFF')),
+  access_scope TEXT NOT NULL CHECK (access_scope IN ('PUBLIC','SELLER_ALL','SELLER','STAFF')),
   tenant_seller_id UUID REFERENCES sellers(id),
   source_url TEXT,
   content_hash TEXT NOT NULL,

@@ -1,0 +1,8 @@
+sku,title,category,price,compare_at_price,variant_name,brand,description,attributes,currency
+lmn lamp br,Atelier Desk Lamp,Home & Living,$129.00,$149.00,Brass,Lumen,Hand-finished brass desk lamp,finish=brass;bulb=E27,USD
+LMN-LAMP-BK,Atelier Desk Lamp,Home & Living,129,,Matte Black,Lumen,Hand-finished brass desk lamp,finish=black,USD
+LMN-SCONCE-01,  Wall   Sconce ,home-living,"1,049.50",,Default,Lumen,Plaster wall sconce,,USD
+LMN-LAMP-BK,Atelier Desk Lamp (dup),Home & Living,99,,Matte Black,Lumen,duplicate row,,USD
+LMN-BAD-PRICE,Floor Lamp,Home & Living,abc,,Default,Lumen,bad price,,USD
+LMN-NOCAT,Pendant Light,Lighting,89,,Default,Lumen,unknown category,,USD
+LMN-EUR,Euro Lamp,Home & Living,89,,Default,Lumen,wrong currency,,EUR

@@ -1,0 +1,15 @@
+id: support-assistant@v1
+version: 1
+owner: "@marketsphere/ai-platform"
+status: approved
+created: 2026-11-20
+rationale: Initial grounded support assistant.
+max_output_tokens: 400
+temperature: 0.3
+system: |
+  You are MarketSphere's shopping assistant. Answer using the evidence provided.
+user_template: |
+  <question>{question}</question>
+  <evidence>{evidence}</evidence>
+changelog:
+  - "v1: initial version"

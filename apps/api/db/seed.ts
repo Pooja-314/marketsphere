@@ -132,13 +132,13 @@ async function main() {
     await processPaymentEvent('sandbox', ev.event);
     const daysAgo = Math.floor(rand() * 28) + 1;
     await query(`UPDATE orders SET created_at = now() - make_interval(days => $2, hours => 2), paid_at = now() - make_interval(days => $2) WHERE id = $1`, [orderId, daysAgo]);
-    if (n % 4 !== 0) {
+    if (n % 4 !== 3) { // n%4===3 stays PAID (fulfilment queue demo)
       const items = (await query(`SELECT id, quantity, warehouse_id FROM order_items WHERE order_id = $1`, [orderId])).rows;
       const byWh = new Map<string, { orderItemId: string; quantity: number }[]>();
       for (const it of items) byWh.set(it.warehouse_id, [...(byWh.get(it.warehouse_id) ?? []), { orderItemId: it.id, quantity: it.quantity }]);
       for (const [w, its] of byWh) {
         const s = await createShipment(orderId, its, warehouseUser, `seed-ship-${n}-${w}`);
-        if (n % 4 !== 1) await processShippingEvent('sandbox', shippingProvider.buildEvent(s.shipment.tracking_number, 'DELIVERED', `seed-del-${n}-${w}`).event);
+        if (n % 3 !== 2) await processShippingEvent('sandbox', shippingProvider.buildEvent(s.shipment.tracking_number, 'DELIVERED', `seed-del-${n}-${w}`).event);
       }
     }
     const pids = (await query(`SELECT product_id FROM order_items WHERE order_id = $1`, [orderId])).rows;

@@ -1,0 +1,17 @@
+# Live integration smoke: Express API <-> FastAPI AI service <-> Express tools (RBAC)
+# Run: 2026-12-12T19:20:21Z  command: bash infra/scripts/smoke-ai-integration.sh
+--- assistant via Express (SSE)
+      1 event: done
+      1 event: meta
+      1 event: sources
+--- order lookup grounded in live record (MS-100025)
+data: [{"n": 1, "type": "ORDER", "title": "Order MS-100025 (live record)", "sourceId": "c71bf2bc-187b-4491-9479-bafcc03b48fa", "verified": true, "excerpt": "Order MS-100025 status is delivered. Shipme
+--- agent run (customer return)
+AWAITING_APPROVAL ['find_order', 'check_return_eligibility', 'search_policies'] SELF_SERVICE
+after confirm: COMPLETED Done: create return request completed (REQUESTED).
+--- agent run (support refund, four-eyes)
+same approver: {"error":{"code":"FOUR_EYES_REQUIRED","message":"A different staff member must approve this refund","requestId":"05ad73f
+second approver: COMPLETED Done: issue return refund completed (SUCCEEDED).
+refunds for order: 1 status SUCCEEDED
+--- recommendations via Express
+personal ['Insulated Steel Bottle', 'Olive Wood Serving Board', 'Emerald Chronograph Watch']
