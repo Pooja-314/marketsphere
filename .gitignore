@@ -20,3 +20,4 @@ apps/ai-service/data/.ingest-checkpoint.json
 coverage.xml
 htmlcov/
 *.bundle
+dump.rdb
