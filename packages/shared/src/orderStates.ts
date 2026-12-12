@@ -1,0 +1,30 @@
+export const ORDER_STATUSES = [
+  'PENDING_PAYMENT', 'PAID', 'PROCESSING', 'PARTIALLY_SHIPPED', 'SHIPPED', 'DELIVERED',
+  'CANCELLED', 'RETURN_REQUESTED', 'PARTIALLY_REFUNDED', 'REFUNDED'
+] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+/** Explicit state machine. Anything not listed is rejected by the API (HTTP 409). */
+export const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
+  PENDING_PAYMENT: ['PAID', 'CANCELLED'],
+  PAID: ['PROCESSING', 'CANCELLED', 'PARTIALLY_REFUNDED', 'REFUNDED'],
+  PROCESSING: ['PARTIALLY_SHIPPED', 'SHIPPED', 'CANCELLED', 'PARTIALLY_REFUNDED', 'REFUNDED'],
+  PARTIALLY_SHIPPED: ['SHIPPED', 'PARTIALLY_REFUNDED'],
+  SHIPPED: ['DELIVERED'],
+  DELIVERED: ['RETURN_REQUESTED', 'PARTIALLY_REFUNDED', 'REFUNDED'],
+  RETURN_REQUESTED: ['DELIVERED', 'PARTIALLY_REFUNDED', 'REFUNDED'],
+  PARTIALLY_REFUNDED: ['PARTIALLY_REFUNDED', 'REFUNDED', 'RETURN_REQUESTED'],
+  CANCELLED: [],
+  REFUNDED: []
+};
+export const canTransition = (from: OrderStatus, to: OrderStatus) => ORDER_TRANSITIONS[from].includes(to);
+
+export const RETURN_STATUSES = ['REQUESTED', 'APPROVED', 'REJECTED', 'RECEIVED', 'REFUNDED'] as const;
+export type ReturnStatus = (typeof RETURN_STATUSES)[number];
+export const RETURN_TRANSITIONS: Record<ReturnStatus, readonly ReturnStatus[]> = {
+  REQUESTED: ['APPROVED', 'REJECTED'],
+  APPROVED: ['RECEIVED', 'REFUNDED'],
+  RECEIVED: ['REFUNDED'],
+  REJECTED: [],
+  REFUNDED: []
+};

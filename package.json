@@ -1,0 +1,21 @@
+{
+  "name": "marketsphere",
+  "private": true,
+  "version": "1.0.0",
+  "description": "MarketSphere — multi-vendor commerce, inventory and order platform",
+  "workspaces": ["packages/*", "apps/api", "apps/worker", "apps/web"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "npm run build -w @marketsphere/shared && npm run build -w @marketsphere/api && npm run build -w @marketsphere/worker && npm run build -w @marketsphere/web",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "db:migrate": "npm run db:migrate -w @marketsphere/api",
+    "db:seed": "npm run db:seed -w @marketsphere/api",
+    "dev:api": "npm run dev -w @marketsphere/api",
+    "dev:web": "npm run dev -w @marketsphere/web",
+    "dev:worker": "npm run dev -w @marketsphere/worker",
+    "e2e": "npm run e2e -w @marketsphere/web",
+    "eval:ai": "cd apps/ai-service && python -m app.evals.run"
+  }
+}

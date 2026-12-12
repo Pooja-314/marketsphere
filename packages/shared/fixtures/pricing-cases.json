@@ -1,0 +1,26 @@
+{
+  "version": "pricing-rules@1",
+  "rules": { "freeShippingThresholdMinor": 5000, "flatShippingMinor": 599, "taxBps": { "US": 825, "IN": 1800, "GB": 2000, "DEFAULT": 0 } },
+  "cases": [
+    { "name": "no coupon, US tax, below free shipping",
+      "input": { "country": "US", "lines": [{ "sellerId": "s1", "unitPriceMinor": 1999, "quantity": 2 }] },
+      "expected": { "subtotalMinor": 3998, "discountMinor": 0, "shippingMinor": 599, "taxMinor": 330, "totalMinor": 4927, "lineDiscounts": [0] } },
+    { "name": "percent coupon allocated across lines, free shipping",
+      "input": { "country": "IN", "coupon": { "type": "PERCENT", "value": 10, "minSubtotalMinor": 0, "sellerId": null },
+                 "lines": [{ "sellerId": "s1", "unitPriceMinor": 3333, "quantity": 1 }, { "sellerId": "s2", "unitPriceMinor": 6667, "quantity": 1 }] },
+      "expected": { "subtotalMinor": 10000, "discountMinor": 1000, "shippingMinor": 0, "taxMinor": 1620, "totalMinor": 10620, "lineDiscounts": [333, 667] } },
+    { "name": "fixed coupon capped at eligible seller subtotal",
+      "input": { "country": "GB", "coupon": { "type": "FIXED", "value": 5000, "minSubtotalMinor": 0, "sellerId": "s2" },
+                 "lines": [{ "sellerId": "s1", "unitPriceMinor": 4000, "quantity": 1 }, { "sellerId": "s2", "unitPriceMinor": 1500, "quantity": 2 }] },
+      "expected": { "subtotalMinor": 7000, "discountMinor": 3000, "shippingMinor": 599, "taxMinor": 800, "totalMinor": 5399, "lineDiscounts": [0, 3000] } },
+    { "name": "unknown country has zero tax; rounding half-up",
+      "input": { "country": "ZZ", "coupon": { "type": "PERCENT", "value": 15, "minSubtotalMinor": 0, "sellerId": null },
+                 "lines": [{ "sellerId": "s1", "unitPriceMinor": 333, "quantity": 3 }] },
+      "expected": { "subtotalMinor": 999, "discountMinor": 150, "shippingMinor": 599, "taxMinor": 0, "totalMinor": 1448, "lineDiscounts": [150] } }
+  ],
+  "commissionCases": [
+    { "grossMinor": 10000, "bps": 1000, "commissionMinor": 1000, "netMinor": 9000 },
+    { "grossMinor": 999, "bps": 1250, "commissionMinor": 125, "netMinor": 874 },
+    { "grossMinor": 1, "bps": 1000, "commissionMinor": 0, "netMinor": 1 }
+  ]
+}
