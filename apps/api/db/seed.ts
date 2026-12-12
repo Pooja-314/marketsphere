@@ -97,7 +97,7 @@ async function main() {
       await query(`INSERT INTO product_images(product_id, url, alt) VALUES ($1,$2,$3)`, [pid, `/products/${p.img}.svg`, p.t]);
       for (const [k, [sku, vname, price, stock]] of p.v.entries()) {
         const vid = (await query(`INSERT INTO product_variants(product_id, sku, name, price_minor, compare_at_minor) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-          [pid, sku, vname, price, k === 0 && price > 10000 ? Math.round(price * 1.15) : null])).rows[0].id;
+          [pid, sku, vname, price, k === 0 && price > 10000 ? Math.ceil((price * 1.15) / 1000) * 1000 - 100 : null])).rows[0].id;
         variantIds.push(vid);
         const split = sku === 'AUR-CHRONO-LTD' ? [stock] : [Math.ceil(stock * 0.6), Math.floor(stock * 0.4)];
         for (const [w, q] of split.entries()) if (q > 0) await tx((c) => adjustStock(c, { variantId: vid, warehouseId: wh[w], delta: q, reason: 'RECEIPT', reference: 'seed', actorId: warehouseUser, key: `seed:${sku}:${w}` }));
@@ -151,6 +151,11 @@ async function main() {
     await query(`INSERT INTO product_events(user_id, product_id, event_type, created_at) VALUES ($1,$2,'VIEW', now() - make_interval(days => $3))`, [cust, p.id, Math.floor(rand() * 20)]);
   }
   await query(`INSERT INTO support_tickets(customer_id, subject, body, priority) VALUES ($1,'Where is my order?','Tracking has not updated for 3 days.','HIGH'), ($2,'Change delivery address','Can I update the address on my order?','NORMAL')`, [customers[1], customers[2]]);
+  // Synthetic history: align ledger timestamps with the backdated orders (receipts 30 days ago, movements at payment time).
+  await query(`UPDATE stock_ledger SET created_at = now() - interval '30 days' WHERE movement = 'RECEIPT' AND reference_id = 'seed'`);
+  await query(`UPDATE stock_ledger l SET created_at = COALESCE(o.paid_at, o.created_at) FROM orders o WHERE l.reference_type = 'order' AND l.reference_id = o.id::text`);
+  await query(`UPDATE order_status_history h SET created_at = GREATEST(o.created_at, COALESCE(o.paid_at, o.created_at) + (h.id % 5) * interval '6 hours')
+    FROM orders o WHERE h.order_id = o.id AND h.to_status <> 'DELIVERED'`);
   await query(`UPDATE outbox_events SET status = 'DISPATCHED', dispatched_at = now() WHERE status = 'PENDING'`); // seed history needs no emails
   await query(`UPDATE notifications SET status = 'SENT', sent_at = now()`);
   const counts = (await query(`SELECT (SELECT count(*) FROM products) p, (SELECT count(*) FROM orders) o, (SELECT count(*) FROM orders WHERE status='DELIVERED') d`)).rows[0];

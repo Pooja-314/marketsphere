@@ -1,0 +1,160 @@
+# MarketSphere — complete local / production-like environment.
+#   cp .env.example .env   (then set secrets)
+#   docker compose up -d --build          # start everything (migrations + seed run automatically)
+#   docker compose logs -f api            # follow logs
+#   docker compose down                   # stop (data kept in volumes)   |  down -v  # wipe data
+name: marketsphere
+
+x-node-env: &node-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+  REDIS_URL: redis://redis:6379
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+  PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET}
+  SHIPPING_WEBHOOK_SECRET: ${SHIPPING_WEBHOOK_SECRET}
+  AI_SERVICE_URL: http://ai-service:8000
+  AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN}
+  AI_FEATURES_ENABLED: ${AI_FEATURES_ENABLED:-true}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+  APP_BASE_URL: ${APP_BASE_URL:-http://localhost:3000}
+  SANDBOX_TOOLS: ${SANDBOX_TOOLS:-true}
+  STORAGE_LOCAL_DIR: /data/uploads
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 1g } } }
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 256m } } }
+
+  # One-shot: forward-only migrations + idempotent demo seed. Other services wait for it to succeed.
+  migrate:
+    build: { context: ., dockerfile: infra/docker/node.Dockerfile, args: { APP: api } }
+    image: marketsphere/api:local
+    environment:
+      <<: *node-env
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      SEED_ALLOW_PRODUCTION: ${SEED_DEMO_DATA:-true}   # demo data only when explicitly enabled
+    command: ["sh", "-c", "node apps/api/dist/db/migrate.js && if [ \"$$SEED_DEMO_DATA\" = true ]; then node apps/api/dist/db/seed.js; fi"]
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [data]
+    restart: "no"
+
+  api:
+    image: marketsphere/api:local
+    environment: *node-env
+    ports: ["4000:4000"]
+    volumes: [uploads:/data/uploads]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [data, edge, ai]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/health/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+    stop_grace_period: 25s
+    restart: unless-stopped
+    deploy: { resources: { limits: { cpus: "1.0", memory: 512m } } }
+
+  worker:
+    build: { context: ., dockerfile: infra/docker/node.Dockerfile, args: { APP: worker } }
+    image: marketsphere/worker:local
+    environment: *node-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [data, ai]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4100/"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    stop_grace_period: 30s
+    restart: unless-stopped
+    deploy: { resources: { limits: { cpus: "0.5", memory: 384m } } }
+
+  ai-service:
+    build: { context: apps/ai-service }
+    image: marketsphere/ai-service:local
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN}
+      API_INTERNAL_URL: http://api:4000/api/v1
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-hash}
+      PROMPT_VERSION: ${PROMPT_VERSION:-support-assistant@v2}
+      AI_DAILY_TOKEN_BUDGET: ${AI_DAILY_TOKEN_BUDGET:-200000}
+    # index knowledge + products on start (idempotent: unchanged content is skipped), then serve
+    command: ["sh", "-c", "python -m app.rag.pipeline --products && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 20"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    networks: [data, ai, egress]   # not on the edge network (no published port): only api/worker can call it; egress = LLM provider
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+    deploy: { resources: { limits: { cpus: "1.0", memory: 768m } } }
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      args: { NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:4000/api/v1}" }
+    image: marketsphere/web:local
+    environment:
+      API_INTERNAL_URL: http://api:4000/api/v1
+    ports: ["3000:3000"]
+    depends_on: { api: { condition: service_healthy } }
+    networks: [edge]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    deploy: { resources: { limits: { cpus: "1.0", memory: 512m } } }
+
+networks:
+  edge: {}                    # browser-facing: web + api
+  data: { internal: true }    # postgres/redis: no external egress
+  ai: { internal: true }      # api/worker <-> ai-service only
+  egress: {}                  # outbound-only for the AI service when LLM_PROVIDER=openai
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  uploads: {}

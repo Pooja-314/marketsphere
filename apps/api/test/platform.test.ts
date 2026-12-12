@@ -101,3 +101,15 @@ describe('AI graceful degradation (AI service is unreachable in this test run)',
     expect(r.body.error.code).toBe('FEED_SERVICE_UNAVAILABLE');
   });
 });
+
+describe('schema guards (regression protection for incidents)', () => {
+  it('critical indexes and integrity constraints exist', async () => {
+    const idx = (await query(`SELECT indexname FROM pg_indexes WHERE schemaname = 'public'`)).rows.map((r) => r.indexname);
+    for (const name of ['products_search_idx', 'products_title_trgm_idx', 'carts_one_active_uq', 'payments_one_success_per_order_uq', 'refunds_one_per_return_uq',
+      'orders_pending_expiry_idx', 'reservations_active_expiry_idx', 'document_chunks_embedding_idx']) expect(idx, `missing index ${name}`).toContain(name);
+    const checks = (await query(`SELECT conname FROM pg_constraint WHERE contype = 'c'`)).rows.map((r) => r.conname);
+    expect(checks).toContain('inventory_reserved_le_on_hand');
+    const uniq = (await query(`SELECT conname FROM pg_constraint WHERE contype = 'u' AND conrelid = 'payment_events'::regclass`)).rows;
+    expect(uniq.length).toBeGreaterThan(0); // (provider, event_id) dedupe
+  });
+});
