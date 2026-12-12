@@ -1,0 +1,74 @@
+# Incident drill run — 2026-12-12T20:06:35Z
+# command: node tests/incidents/drills.mjs --infra   (local stack: api, ai-service, worker, postgres, redis)
+
+
+▶ 1. Overselling: 30 shoppers race for the last 3 units
+    created=3 out_of_stock=27 on_hand=6 reserved=6
+  ✅ exactly 3 reservations; 27 shoppers got a clear OUT_OF_STOCK; reserved <= on_hand
+
+▶ 2. Stale stock / inventory inconsistency (buggy writer inflates reserved)
+    detect: reconciliation healthy=false reservedDrift=2
+    recover: repaired=2 -> healthy=true (audited repairs: 2)
+  ✅ reconciliation flagged drift; audited repair recomputed reserved from ACTIVE reservations
+
+▶ 3. Duplicate payment webhook (provider retries the same event 5x concurrently)
+    responses=200,200,200,200,200 processed=1 db={"ev":1,"sales":1,"paid":1}
+  ✅ all 5 acknowledged (200), side effects applied exactly once
+
+▶ 4. Payment/order mismatch (money captured after reservation expired)
+    webhook action=auto_refund order=CANCELLED refunds=SUCCEEDED capturedOnClosed=0
+  ✅ order stayed CANCELLED (stock not double-sold) and the payment was auto-refunded exactly once
+
+▶ 5. Failed shipping callback (bad signature, then replay, then out-of-order event)
+    bad signature -> 400 INVALID_SIGNATURE; metric ms_webhook_rejected_total present=true
+    replay applied=true duplicate=true; stale event: stale (out-of-order) event; shipment=DELIVERED
+  ✅ forged callback rejected + counted; carrier retry deduplicated; late IN_TRANSIT ignored (no regression)
+
+▶ 6. Duplicate refund (agent double-clicks + network retry: 6 concurrent identical requests)
+    statuses=201,201,201,201,201,201 distinct ids=1 db refunds=1 amount=500
+  ✅ one refund of $5.00; all callers received the same refund id
+
+▶ 7. Slow search (index regression guard)
+    search indexes present=2/2; search latency=4ms; EXPLAIN evidence in docs/assessment-evidence/performance-results.md
+  ✅ GIN full-text + trigram indexes present; regression covered by schema-guard test
+
+▶ 8. Unauthorized access attempts (cross-tenant, privilege escalation, token theft)
+    cross-tenant edit=404 customer->admin=403 forged token=401 refresh rotation=200 reuse=401 reuse audit events=2
+  ✅ all blocked server-side; stolen refresh token replay revoked the whole session family and was audited
+
+▶ 9. AI kill switch (prompt regression / unsafe behaviour reported): disable assistant, core unaffected
+    assistant while disabled=503 AI_DISABLED; checkout during incident=201
+  ✅ assistant returned AI_DISABLED instantly; checkout kept working; flag change audited; re-enabled
+
+▶ 10. AI/recommendation service outage
+    recommendations strategy=popularity_fallback; api ready=200 aiService.ok=false; assistant=503 AI_UNAVAILABLE
+    after restart strategy=popularity
+  ✅ storefront degraded to explained popularity ranking; API stayed ready; assistant failed safely; recovered on restart
+
+▶ 11. Redis / background worker failure
+    redis down: api ready=200 (redis.ok=false); login=200; checkout=201; outbox pending=1
+    redis restored: outbox pending after drain=0
+  ✅ core flows unaffected (rate limiter fell back to in-process); events buffered in the outbox and drained after recovery — nothing lost
+
+▶ 12. Database connectivity failure
+    db down: live=200 ready=503 products=500 error=INTERNAL_ERROR stackLeak=false
+    db restored: api ready=true products=200 ai-service ready=200
+  ✅ readiness failed fast (load balancer drains), liveness stayed up (no restart storm), safe error envelope, pool reconnected automatically
+
+=== Drill summary ===
+┌─────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────────┬────────┬─────────┐
+│ (index) │ drill                                                                                                   │ result │ seconds │
+├─────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────┼────────┼─────────┤
+│ 0       │ '1. Overselling: 30 shoppers race for the last 3 units'                                                 │ 'PASS' │ '1.5'   │
+│ 1       │ '2. Stale stock / inventory inconsistency (buggy writer inflates reserved)'                             │ 'PASS' │ '0.0'   │
+│ 2       │ '3. Duplicate payment webhook (provider retries the same event 5x concurrently)'                        │ 'PASS' │ '0.1'   │
+│ 3       │ '4. Payment/order mismatch (money captured after reservation expired)'                                  │ 'PASS' │ '1.7'   │
+│ 4       │ '5. Failed shipping callback (bad signature, then replay, then out-of-order event)'                     │ 'PASS' │ '0.0'   │
+│ 5       │ '6. Duplicate refund (agent double-clicks + network retry: 6 concurrent identical requests)'            │ 'PASS' │ '0.1'   │
+│ 6       │ '7. Slow search (index regression guard)'                                                               │ 'PASS' │ '0.0'   │
+│ 7       │ '8. Unauthorized access attempts (cross-tenant, privilege escalation, token theft)'                     │ 'PASS' │ '0.3'   │
+│ 8       │ '9. AI kill switch (prompt regression / unsafe behaviour reported): disable assistant, core unaffected' │ 'PASS' │ '0.2'   │
+│ 9       │ '10. AI/recommendation service outage'                                                                  │ 'PASS' │ '1.8'   │
+│ 10      │ '11. Redis / background worker failure'                                                                 │ 'PASS' │ '5.7'   │
+│ 11      │ '12. Database connectivity failure'                                                                     │ 'PASS' │ '4.9'   │
+└─────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────────┴────────┴─────────┘

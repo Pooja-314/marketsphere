@@ -13,7 +13,8 @@ export const pool = new pg.Pool({
   connectionTimeoutMillis: 5_000,
   statement_timeout: 15_000
 });
-pool.on('error', (err) => logger.error({ err }, 'pg pool error'));
+// Log only message + SQLSTATE: the raw error carries the pg client object (connection parameters).
+pool.on('error', (err: any) => logger.error({ err: { message: err.message, code: err.code } }, 'pg pool error'));
 
 export type Db = pg.Pool | pg.PoolClient;
 

@@ -1,0 +1,10 @@
+# Backup + restore verification — 2026-12-12T19:58:29Z
+$ infra/scripts/backup.sh && infra/scripts/restore-verify.sh <dump>
+/tmp/ms-backups/marketsphere-20261212T195734Z.dump: OK
+migrations=3
+orders=39 payments=39 products=30
+negative_or_overreserved_stock=0
+ledger_drift=0
+paid_orders_without_payment=0
+vector_chunks=35
+restore verified in ms_restore_check_1797105454 (dropped on exit)

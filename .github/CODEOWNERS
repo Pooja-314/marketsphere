@@ -1,0 +1,11 @@
+# Default reviewers
+*                                   @Pooja-314
+# Money, stock and auth paths need a second pair of eyes
+/apps/api/src/services/             @Pooja-314
+/apps/api/db/migrations/            @Pooja-314
+/apps/api/src/lib/tokens.ts         @Pooja-314
+# AI artifacts are reviewed like code (prompts, tools, evals)
+/apps/ai-service/prompts/           @Pooja-314
+/apps/ai-service/app/tools.py       @Pooja-314
+/apps/ai-service/app/evals/         @Pooja-314
+/.github/workflows/                 @Pooja-314
