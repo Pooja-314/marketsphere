@@ -1,0 +1,434 @@
+{
+  "version": "tools@1",
+  "tools": [
+    {
+      "name": "find_order",
+      "description": "Look up one of the caller's orders by order number (MS-######): status, items, shipments, returns.",
+      "kind": "read",
+      "riskLevel": "NONE",
+      "allowedRoles": [
+        "ADMIN",
+        "CUSTOMER",
+        "SUPPORT",
+        "WAREHOUSE"
+      ],
+      "requiresApproval": false,
+      "timeoutSeconds": 8.0,
+      "inputSchema": {
+        "properties": {
+          "orderNumber": {
+            "pattern": "^MS-\\d{6}$",
+            "title": "Ordernumber",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderNumber"
+        ],
+        "title": "FindOrderIn",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "orderNumber": {
+            "title": "Ordernumber",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "totalMinor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Totalminor"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "shipments": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Shipments",
+            "type": "array"
+          },
+          "returns": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Returns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "orderNumber",
+          "status"
+        ],
+        "title": "OrderSummary",
+        "type": "object"
+      },
+      "errors": [
+        "TOOL_NOT_ALLOWED",
+        "INVALID_ARGUMENTS",
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "UPSTREAM_ERROR",
+        "TIMEOUT",
+        "INVALID_OUTPUT"
+      ]
+    },
+    {
+      "name": "check_return_eligibility",
+      "description": "Deterministic return eligibility for an order (30-day window, status, remaining quantities).",
+      "kind": "read",
+      "riskLevel": "NONE",
+      "allowedRoles": [
+        "ADMIN",
+        "CUSTOMER",
+        "SUPPORT"
+      ],
+      "requiresApproval": false,
+      "timeoutSeconds": 8.0,
+      "inputSchema": {
+        "properties": {
+          "orderId": {
+            "pattern": "^[0-9a-f-]{36}$",
+            "title": "Orderid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId"
+        ],
+        "title": "OrderIdIn",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "orderId": {
+            "title": "Orderid",
+            "type": "string"
+          },
+          "orderNumber": {
+            "title": "Ordernumber",
+            "type": "string"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "deadline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "policy": {
+            "title": "Policy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId",
+          "orderNumber",
+          "eligible",
+          "reasons",
+          "deadline",
+          "lines",
+          "policy"
+        ],
+        "title": "Eligibility",
+        "type": "object"
+      },
+      "errors": [
+        "TOOL_NOT_ALLOWED",
+        "INVALID_ARGUMENTS",
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "UPSTREAM_ERROR",
+        "TIMEOUT",
+        "INVALID_OUTPUT"
+      ]
+    },
+    {
+      "name": "search_policies",
+      "description": "Search MarketSphere help/policy documents the caller is authorised to read.",
+      "kind": "read",
+      "riskLevel": "NONE",
+      "allowedRoles": [
+        "ADMIN",
+        "CUSTOMER",
+        "SELLER",
+        "SUPPORT",
+        "WAREHOUSE"
+      ],
+      "requiresApproval": false,
+      "timeoutSeconds": 8.0,
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "SearchIn",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "hits": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Hits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hits"
+        ],
+        "title": "PolicyHits",
+        "type": "object"
+      },
+      "errors": [
+        "TOOL_NOT_ALLOWED",
+        "INVALID_ARGUMENTS",
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "UPSTREAM_ERROR",
+        "TIMEOUT",
+        "INVALID_OUTPUT"
+      ]
+    },
+    {
+      "name": "find_open_return",
+      "description": "Find the open return request for an order (staff only).",
+      "kind": "read",
+      "riskLevel": "NONE",
+      "allowedRoles": [
+        "ADMIN",
+        "SUPPORT"
+      ],
+      "requiresApproval": false,
+      "timeoutSeconds": 8.0,
+      "inputSchema": {
+        "properties": {
+          "orderId": {
+            "pattern": "^[0-9a-f-]{36}$",
+            "title": "Orderid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId"
+        ],
+        "title": "OrderIdIn",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ReturnRef",
+        "type": "object"
+      },
+      "errors": [
+        "TOOL_NOT_ALLOWED",
+        "INVALID_ARGUMENTS",
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "UPSTREAM_ERROR",
+        "TIMEOUT",
+        "INVALID_OUTPUT"
+      ]
+    },
+    {
+      "name": "create_return_request",
+      "description": "Create a return request for the caller's own order. Requires the caller's explicit confirmation.",
+      "kind": "write",
+      "riskLevel": "SELF_SERVICE",
+      "allowedRoles": [
+        "CUSTOMER"
+      ],
+      "requiresApproval": true,
+      "timeoutSeconds": 8.0,
+      "inputSchema": {
+        "properties": {
+          "orderId": {
+            "pattern": "^[0-9a-f-]{36}$",
+            "title": "Orderid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "orderId",
+          "items",
+          "reason"
+        ],
+        "title": "CreateReturnIn",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ReturnRef",
+        "type": "object"
+      },
+      "errors": [
+        "TOOL_NOT_ALLOWED",
+        "INVALID_ARGUMENTS",
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "UPSTREAM_ERROR",
+        "TIMEOUT",
+        "INVALID_OUTPUT"
+      ]
+    },
+    {
+      "name": "issue_return_refund",
+      "description": "Refund an approved return to the original payment method. Requires approval by a second staff member.",
+      "kind": "write",
+      "riskLevel": "FINANCIAL",
+      "allowedRoles": [
+        "ADMIN",
+        "SUPPORT"
+      ],
+      "requiresApproval": true,
+      "timeoutSeconds": 15,
+      "inputSchema": {
+        "properties": {
+          "returnId": {
+            "pattern": "^[0-9a-f-]{36}$",
+            "title": "Returnid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnId"
+        ],
+        "title": "ReturnIdIn",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "amount_minor",
+          "status"
+        ],
+        "title": "RefundRef",
+        "type": "object"
+      },
+      "errors": [
+        "TOOL_NOT_ALLOWED",
+        "INVALID_ARGUMENTS",
+        "NOT_FOUND",
+        "FORBIDDEN",
+        "UPSTREAM_ERROR",
+        "TIMEOUT",
+        "INVALID_OUTPUT"
+      ]
+    }
+  ]
+}
