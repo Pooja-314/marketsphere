@@ -19,3 +19,4 @@ apps/ai-service/data/.ingest-checkpoint.json
 .coverage
 coverage.xml
 htmlcov/
+*.bundle
