@@ -1,0 +1,56 @@
+groups:
+  - name: marketsphere-commerce
+    rules:
+      - alert: ApiHighErrorRate
+        expr: sum(rate(ms_http_requests_total{status=~"5.."}[5m])) / sum(rate(ms_http_requests_total[5m])) > 0.02
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "API 5xx > 2% for 5m", runbook: "docs/incidents/README.md#3-database-connectivity-failure" }
+      - alert: ApiSlowRequests
+        expr: histogram_quantile(0.95, sum by (le) (rate(ms_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "API p95 latency > 1s", runbook: "docs/incidents/README.md#7-slow-search" }
+      - alert: OutOfStockConflictSpike
+        expr: rate(ms_reservation_conflicts_total[5m]) > 5
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "Many OUT_OF_STOCK conflicts — check stale stock / reconciliation" }
+      - alert: PaymentOrderMismatch
+        expr: increase(ms_payment_order_mismatch_total[15m]) > 0
+        labels: { severity: ticket }
+        annotations: { summary: "Payment captured for a closed order (auto-refund issued)", runbook: "docs/incidents/README.md#4-paymentorder-mismatch" }
+      - alert: WebhookRejections
+        expr: increase(ms_webhook_rejected_total[10m]) > 10
+        labels: { severity: ticket }
+        annotations: { summary: "Webhook signature failures — secret rotation or attack?", runbook: "docs/incidents/README.md#5-failed-shipping-callback" }
+      - alert: DbPoolSaturated
+        expr: ms_db_pool_waiting > 5
+        for: 2m
+        labels: { severity: page }
+  - name: marketsphere-ai
+    rules:
+      - alert: LlmLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(ai_llm_latency_seconds_bucket[10m]))) > 5
+        for: 10m
+        labels: { severity: ticket }
+      - alert: AiFallbackRateHigh
+        expr: sum(rate(ai_requests_total{status="FALLBACK"}[15m])) / sum(rate(ai_requests_total[15m])) > 0.2
+        for: 15m
+        labels: { severity: ticket }
+        annotations: { runbook: "docs/incidents/README.md#ai-provider-outage" }
+      - alert: AiCircuitOpen
+        expr: increase(ai_llm_calls_total{outcome="circuit_open"}[5m]) > 0
+        labels: { severity: ticket }
+      - alert: AiTokenBudget80
+        expr: sum(increase(ai_tokens_total[24h])) > 160000
+        labels: { severity: ticket }
+        annotations: { summary: "AI tokens > 80% of AI_DAILY_TOKEN_BUDGET (200k)" }
+      - alert: AiRefusalSpike
+        expr: increase(ai_requests_total{status="REFUSED"}[1h]) > 50
+        labels: { severity: ticket }
+        annotations: { summary: "Injection attempts or prompt regression" }
+      - alert: AiToolErrors
+        expr: sum(rate(ai_tool_calls_total{outcome=~"error|timeout|invalid_output"}[15m])) / sum(rate(ai_tool_calls_total[15m])) > 0.1
+        for: 15m
+        labels: { severity: ticket }
