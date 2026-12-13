@@ -4,7 +4,14 @@ import { pool } from '@marketsphere/api/services';
 import { logger, QUEUES, startWorkers, relayOutbox } from './jobs.js';
 
 const url = new URL(process.env.REDIS_URL ?? 'redis://localhost:6379');
-const connection = { host: url.hostname, port: Number(url.port || 6379), password: url.password || undefined, maxRetriesPerRequest: null };
+const connection = {
+  host: url.hostname,
+  port: Number(url.port || 6379),
+  username: url.username ? decodeURIComponent(url.username) : undefined, // URL() keeps credentials percent-encoded
+  password: url.password ? decodeURIComponent(url.password) : undefined,
+  ...(url.protocol === 'rediss:' ? { tls: {} } : {}),
+  maxRetriesPerRequest: null
+};
 const queues = new Map(QUEUES.map((q) => [q, new Queue(q, { connection })]));
 const workers = startWorkers(connection, Number(process.env.WORKER_CONCURRENCY ?? 5));
 
