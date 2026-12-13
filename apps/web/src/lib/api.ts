@@ -1,7 +1,9 @@
 'use client';
 /** Typed fetch client. Access token lives in memory only; the refresh token is an httpOnly cookie handled by the
  *  Next.js BFF (/api/session/*), so XSS cannot steal a long-lived credential. */
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+// Main backend API (never the AI service: AI features go through the API's /ai/* routes). NEXT_PUBLIC_* values are
+// inlined into the browser bundle at BUILD time, so changing the variable requires a rebuild. Validated in next.config.mjs.
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1').replace(/\/+$/, '');
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any, public requestId?: string) { super(message); }

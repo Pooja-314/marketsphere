@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 // Server-only: talks to the API over the internal network and owns the httpOnly refresh cookie.
-export const INTERNAL_API = process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+export const INTERNAL_API = (process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1').replace(/\/+$/, '');
 export const COOKIE = 'ms_rt';
 const cookieOpts = { httpOnly: true, sameSite: 'strict' as const, secure: process.env.NODE_ENV === 'production', path: '/api/session', maxAge: 14 * 86400 };
 
