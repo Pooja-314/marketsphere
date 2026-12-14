@@ -76,7 +76,7 @@ jobs:
     defaults: { run: { working-directory: apps/ai-service } }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12", cache: pip }
       - run: pip install -r requirements-dev.txt
       - run: ruff check app tests
@@ -108,7 +108,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12", cache: pip }
       - run: npm ci && npm run build -w @marketsphere/shared
       - run: psql postgres://postgres:postgres@localhost:5432/postgres -c "CREATE DATABASE ms_eval" && npm run db:seed
@@ -134,7 +134,7 @@ jobs:
       - run: npm ci
       - name: npm audit (production deps, high+)
         run: npm audit --omit=dev --audit-level=high
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - name: pip-audit + Bandit-style lint (ruff S rules)
         run: pip install pip-audit ruff && pip-audit -r apps/ai-service/requirements.txt && ruff check --select S apps/ai-service/app
