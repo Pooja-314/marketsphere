@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Deploy to staging VM over SSH
-        uses: appleboy/ssh-action@v1.2.0
+        uses: appleboy/ssh-action@v1.2.5
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: deploy
@@ -64,7 +64,7 @@ jobs:
     environment: { name: production, url: "https://${{ vars.PROD_DOMAIN }}" }
     steps:
       - name: Deploy (or roll back) production
-        uses: appleboy/ssh-action@v1.2.0
+        uses: appleboy/ssh-action@v1.2.5
         with:
           host: ${{ secrets.PROD_HOST }}
           username: deploy
