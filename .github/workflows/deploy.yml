@@ -1,6 +1,5 @@
 name: Deploy
 on:
-  push: { branches: [main] }
   workflow_dispatch:
     inputs:
       rollback_tag: { description: "Redeploy a previous image tag (git sha) to production", required: false }

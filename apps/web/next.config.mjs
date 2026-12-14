@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 /** @type {import('next').NextConfig} */
 // NEXT_PUBLIC_API_URL is inlined into the browser bundle at build time and also feeds the CSP connect-src below.
 // On Vercel the build fails fast on a misconfigured value instead of shipping a bundle that calls the wrong host.
@@ -28,7 +30,7 @@ export default {
   reactStrictMode: true,
   poweredByHeader: false,
   transpilePackages: ['@marketsphere/shared'],
-  outputFileTracingRoot: new URL('../../', import.meta.url).pathname,
+  outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   eslint: { dirs: ['src'] },
   async headers() { return [{ source: '/:path*', headers: securityHeaders }]; }
 };

@@ -32,6 +32,7 @@ COPY --from=build --chown=node:node /repo/packages/shared/dist /repo/packages/sh
 COPY --from=build --chown=node:node /repo/apps/api/dist /repo/apps/api/dist
 COPY --from=build --chown=node:node /repo/apps/api/openapi /repo/apps/api/openapi
 COPY --from=build --chown=node:node /repo/apps/api/db/migrations /repo/apps/api/db/migrations
+COPY --from=build --chown=node:node /repo/apps/api/db/baseline /repo/apps/api/db/baseline
 COPY --from=build --chown=node:node /repo/apps/worker/dist /repo/apps/worker/dist
 USER node
 # tini forwards SIGTERM so the graceful-shutdown handlers run

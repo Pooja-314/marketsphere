@@ -22,6 +22,9 @@ const schema = z.object({
   STORAGE_LOCAL_DIR: z.string().default('./uploads-data'),
   AI_SERVICE_URL: z.string().url().default('http://localhost:8000'),
   AI_SERVICE_TOKEN: z.string().min(16),
+  // 'embedded' runs BullMQ processors, schedules and the outbox relay inside the API process (single free instance);
+  // 'off' leaves background jobs to the dedicated worker (apps/worker).
+  JOBS_MODE: z.enum(['embedded', 'off']).default('off'),
   AI_FEATURES_ENABLED: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
   APP_BASE_URL: z.string().default('http://localhost:3000')
 });

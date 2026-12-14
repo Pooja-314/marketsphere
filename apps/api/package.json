@@ -6,7 +6,8 @@
   "main": "dist/src/index.js",
   "exports": {
     ".": "./dist/src/index.js",
-    "./services": "./dist/src/services/index.js"
+    "./services": "./dist/src/services/index.js",
+    "./jobs": "./dist/src/jobs/runner.js"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -17,10 +18,14 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "db:migrate": "tsx db/migrate.ts",
+    "db:status": "tsx db/migrate.ts --status",
+    "db:baseline": "tsx db/baseline.ts",
+    "db:baseline:apply": "tsx db/baseline.ts --apply",
     "db:seed": "tsx db/seed.ts"
   },
   "dependencies": {
     "@marketsphere/shared": "1.0.0",
+    "bullmq": "^5.25.0",
     "cors": "^2.8.5",
     "express": "^4.21.1",
     "helmet": "^8.0.0",

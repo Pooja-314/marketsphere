@@ -116,3 +116,6 @@ Applied migrations: `001_init.sql` (commerce), `002_ai.sql` (pgvector, documents
 
 ## Seed data
 `apps/api/db/seed.ts` creates roles/permissions, 1 admin, 1 warehouse operator, 2 support agents, 12 customers, 3 approved sellers (+1 pending application), 8 categories, 2 warehouses, 24 products / 39 SKUs with ledgered stock, 2 coupons. It then generates order history **through the real services** (checkout → signed payment webhook → shipments → carrier webhooks): 34 orders across all lifecycle states, plus synthetic browsing events for recommendations. Timestamps are back-dated for realistic charts. All of it is synthetic.
+
+## Migration tracking on manually provisioned databases
+See [migration-baseline.md](migration-baseline.md) for `db:status`, `db:baseline` and the safeguards in the runner and seed.
