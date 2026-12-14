@@ -5,6 +5,9 @@
   "description": "MarketSphere — multi-vendor commerce, inventory and order platform",
   "workspaces": ["packages/*", "apps/api", "apps/worker", "apps/web"],
   "engines": { "node": ">=20" },
+  "overrides": {
+    "postcss": "8.5.35"
+  },
   "scripts": {
     "build": "npm run build -w @marketsphere/shared && npm run build -w @marketsphere/api && npm run build -w @marketsphere/worker && npm run build -w @marketsphere/web",
     "lint": "npm run lint --workspaces --if-present",
