@@ -16,5 +16,5 @@
     "ioredis": "^5.4.1",
     "pino": "^9.5.0"
   },
-  "devDependencies": { "@types/node": "^22.9.0", "tsx": "^4.19.2", "typescript": "^5.6.3", "vitest": "^2.1.4" }
+  "devDependencies": { "@types/node": "^22.9.0", "tsx": "^4.23.16", "typescript": "^5.6.3", "vitest": "^2.1.4" }
 }
