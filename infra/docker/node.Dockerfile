@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Multi-stage build for the Node services (api | worker). Build arg APP selects the workspace.
-FROM node:22-alpine AS deps
+FROM node:25-alpine AS deps
 WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/
@@ -16,7 +16,7 @@ COPY apps/api apps/api
 COPY apps/worker apps/worker
 RUN npm run build -w @marketsphere/shared && npm run build -w @marketsphere/api && npm run build -w @marketsphere/worker
 
-FROM node:22-alpine AS runtime
+FROM node:25-alpine AS runtime
 ARG APP=api
 ENV NODE_ENV=production APP=${APP}
 WORKDIR /repo
