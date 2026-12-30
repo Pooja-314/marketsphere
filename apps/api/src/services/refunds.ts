@@ -1,8 +1,8 @@
 import type { Request } from 'express';
 import type { PoolClient } from 'pg';
-import { canTransition } from '@marketsphere/shared';
+import { can, canTransition } from '@marketsphere/shared';
 import { query, tx } from '../lib/db.js';
-import { AppError, conflict, notFound, unprocessable } from '../lib/errors.js';
+import { AppError, conflict, forbidden, notFound, unprocessable } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
 import { logger } from '../lib/logger.js';
 import { notify } from '../lib/outbox.js';
@@ -25,6 +25,12 @@ const auditRefund = (c: PoolClient, req: Request | null, event: string, r: any) 
     orderId: r.order_id, returnId: r.return_id, amountMinor: r.amount_minor, currency: r.currency, reason: r.reason, status: r.status,
     initiatedBy: r.created_by, approvedBy: r.approved_by, providerRefundId: r.provider_refund_id, providerResponse: r.provider_response
   });
+
+/** Access tokens outlive a suspension or role change by up to 15 minutes; money decisions use the current record. */
+async function assertCanRefund(c: PoolClient, userId: string) {
+  const u = (await query(`SELECT role, status FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId], c)).rows[0];
+  if (u?.status !== 'ACTIVE' || !can(u.role, 'refund:issue')) throw forbidden();
+}
 
 /** Lock order is always payment, then refund. */
 async function lockRefund(c: PoolClient, id: string) {
@@ -60,6 +66,7 @@ export async function issueRefund(i: RefundInput) {
 }
 
 async function claim(c: PoolClient, i: RefundInput) {
+  for (const id of [i.actorId, i.approverId]) if (id) await assertCanRefund(c, id);
   const pay = (await query(`SELECT * FROM payments WHERE order_id = $1 AND status = 'SUCCEEDED' FOR UPDATE`, [i.orderId], c)).rows[0];
   if (!pay) throw unprocessable('NOT_REFUNDABLE', 'Order has no captured payment to refund');
 
@@ -110,6 +117,7 @@ async function claim(c: PoolClient, i: RefundInput) {
 export async function decideRefund(id: string, decision: 'APPROVE' | 'REJECT', req: Request) {
   const me = req.user!.id;
   const refund = await tx(async (c) => {
+    await assertCanRefund(c, me);
     const r = await lockRefund(c, id);
     if (decision === 'APPROVE' && r.approved_by === me && [...UNSETTLED, 'SUCCEEDED'].includes(r.status)) return r; // double click
     if (r.status !== 'AWAITING_APPROVAL') throw conflict('REFUND_ALREADY_DECIDED', `This refund is ${r.status}`);
@@ -124,7 +132,7 @@ export async function decideRefund(id: string, decision: 'APPROVE' | 'REJECT', r
   return UNSETTLED.includes(refund.status) ? submit(refund, req) : refund;
 }
 
-/** Ask the provider again about a refund that has no confirmed outcome. Same key, so it cannot pay twice. */
+/** Ask the provider again about a refund that has no confirmed outcome. */
 export async function recheckRefund(id: string, req: Request) {
   const refund = (await query(`SELECT * FROM refunds WHERE id = $1`, [id])).rows[0];
   if (!refund) throw notFound('Refund');
@@ -132,16 +140,24 @@ export async function recheckRefund(id: string, req: Request) {
   return submit(refund, req);
 }
 
+/**
+ * Once the provider has given a reference, only look it up. Without one, repeat the request with the same key, but
+ * never after the provider may have forgotten that key: it would then pay a second time.
+ */
 async function submit(refund: any, req: Request | null) {
   if (refund.created_by && !refund.approved_by && needsSecondApprover(refund.amount_minor, refund.currency)) {
     throw conflict('SECOND_APPROVER_REQUIRED', 'This refund needs a second approver before it can be sent');
+  }
+  if (!refund.provider_refund_id && Date.now() - new Date(refund.approved_at ?? refund.created_at).getTime() > paymentProvider.idempotencyWindowMs) {
+    throw conflict('REFUND_NEEDS_MANUAL_REVIEW', 'This refund is too old to repeat safely. Check it in the payment provider dashboard', { refundId: refund.id });
   }
   const pay = (await query(`SELECT provider_payment_id FROM payments WHERE id = $1`, [refund.payment_id])).rows[0];
   let out: ProviderRefund | null = null; // null = no answer, so we cannot say whether money moved
   let timer: NodeJS.Timeout | undefined;
   try {
     out = await Promise.race([
-      paymentProvider.refund({ providerPaymentId: pay.provider_payment_id, amountMinor: refund.amount_minor, idempotencyKey: refund.idempotency_key }),
+      refund.provider_refund_id ? paymentProvider.getRefund(refund.provider_refund_id)
+        : paymentProvider.refund({ providerPaymentId: pay.provider_payment_id, amountMinor: refund.amount_minor, idempotencyKey: refund.idempotency_key }),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('provider timeout')), PROVIDER_TIMEOUT_MS); })
     ]);
   } catch (err) {

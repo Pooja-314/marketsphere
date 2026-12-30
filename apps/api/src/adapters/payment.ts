@@ -11,6 +11,10 @@ export interface PaymentProvider {
   readonly isSandbox: boolean;
   createIntent(input: { amountMinor: number; currency: string; orderId: string; idempotencyKey: string }): Promise<PaymentIntent>;
   refund(input: { providerPaymentId: string; amountMinor: number; idempotencyKey: string }): Promise<ProviderRefund>;
+  /** Current state of a refund the provider already accepted. */
+  getRefund(providerRefundId: string): Promise<ProviderRefund>;
+  /** How long the provider remembers an idempotency key. Repeating a refund after that could pay twice. */
+  readonly idempotencyWindowMs: number;
 }
 
 const det = (prefix: string, key: string) => `${prefix}_${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
@@ -22,8 +26,9 @@ const det = (prefix: string, key: string) => `${prefix}_${createHash('sha256').u
 export class SandboxPaymentProvider implements PaymentProvider {
   readonly name = 'sandbox';
   readonly isSandbox = true;
+  readonly idempotencyWindowMs = 24 * 3600_000;
   public failNextRefund = false;
-  /** Next refund answers late: TIMEOUT throws after the refund was made, PENDING settles on the next call or webhook. */
+  /** Next refund answers late: TIMEOUT throws after the refund was made, PENDING settles on lookup or webhook. */
   public nextRefund: 'TIMEOUT' | 'PENDING' | null = null;
   private declined = new Set<string>(); // a real provider repeats its first answer for the same key
   async createIntent(i: { amountMinor: number; currency: string; orderId: string; idempotencyKey: string }): Promise<PaymentIntent> {
@@ -32,12 +37,14 @@ export class SandboxPaymentProvider implements PaymentProvider {
     return { providerPaymentId: id, clientSecret: `${id}_secret_${det('cs', id).slice(3, 15)}`, status: 'REQUIRES_PAYMENT' };
   }
   async refund(i: { providerPaymentId: string; amountMinor: number; idempotencyKey: string }): Promise<ProviderRefund> {
-    if (this.failNextRefund) { this.failNextRefund = false; this.declined.add(i.idempotencyKey); }
+    if (this.failNextRefund) { this.failNextRefund = false; this.declined.add(det('re', i.idempotencyKey)); }
     const late = this.nextRefund; this.nextRefund = null;
     if (late === 'TIMEOUT') throw new Error('sandbox_forced_timeout');
     if (late === 'PENDING') return { providerRefundId: det('re', i.idempotencyKey), status: 'PENDING' };
-    if (this.declined.has(i.idempotencyKey)) return { providerRefundId: det('re', i.idempotencyKey), status: 'FAILED', failureReason: 'sandbox_forced_failure' };
-    return { providerRefundId: det('re', i.idempotencyKey), status: 'SUCCEEDED' };
+    return this.getRefund(det('re', i.idempotencyKey));
+  }
+  async getRefund(id: string): Promise<ProviderRefund> {
+    return this.declined.has(id) ? { providerRefundId: id, status: 'FAILED', failureReason: 'sandbox_forced_failure' } : { providerRefundId: id, status: 'SUCCEEDED' };
   }
   /** Simulates the provider calling our webhook after the customer confirms the card. */
   buildEvent(type: PaymentEvent['type'], data: PaymentEvent['data'], eventId?: string) {

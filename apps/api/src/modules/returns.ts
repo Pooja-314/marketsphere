@@ -57,7 +57,7 @@ returnsRouter.post('/refunds', authenticate, requirePermission('refund:issue'),
     const key = idempotencyKey(req);
     await loadOrderFor(req, req.body.orderId);
     const out = await issueRefund({ ...req.body, actorId: req.user!.id, idempotencyKey: `manual:${req.user!.id}:${key}`, req });
-    ok(res, out.refund, refundStatus(out.refund, out.replayed));
+    ok(res, out.refund, refundStatus(out.refund, out.replayed), { replayed: out.replayed });
   }));
 
 /** Refunds that still need a person: a second approver, or a check with the provider. */

@@ -43,7 +43,8 @@ Replaying a key returns the original resource (200) instead of repeating the ope
 Enforced in `apps/api/src/services/refunds.ts`, the single path for return, goodwill, AI and system refunds.
 - Above 500 USD (counted per order over refunds one person issued alone), or in any other currency, a refund stays `AWAITING_APPROVAL` (202) until a different SUPPORT/ADMIN user calls `POST /refunds/{id}/decision`. An AI refund already approved by a second person counts as approved.
 - Goodwill (`POST /refunds`) is limited to 15% of the amount originally paid, summed per order. There is no exception.
-- Only a provider confirmation makes a refund `SUCCEEDED` and its return `REFUNDED`. No answer = `UNKNOWN` (502 `REFUND_OUTCOME_UNKNOWN`): the amount stays reserved and `POST /refunds/{id}/recheck` asks again with the same key.
+- Only a provider confirmation makes a refund `SUCCEEDED` and its return `REFUNDED`. No answer = `UNKNOWN` (502 `REFUND_OUTCOME_UNKNOWN`): the amount stays reserved and `POST /refunds/{id}/recheck` looks the refund up by its provider reference or, without one, repeats the request with the same key while the provider still remembers it (then 409 `REFUND_NEEDS_MANUAL_REVIEW`).
+- The requester may decline their own waiting refund but not approve it. A retry after a provider decline needs a fresh approval.
 
 ## Worked example: checkout to delivery
 ```http

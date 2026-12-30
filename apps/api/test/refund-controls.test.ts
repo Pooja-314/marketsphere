@@ -141,8 +141,41 @@ describe('refund outcomes', () => {
 
   it('a return wrongly marked REFUNDED by the old defect is reported, not presented as paid', async () => {
     const r = await approvedReturn(3000);
-    await query(`UPDATE returns SET status = 'REFUNDED' WHERE id = $1`, [r.returnId]);
-    expect((await post(support, r.path)).body.error.code).toBe('REFUND_RECORD_MISSING');
+    await expect(query(`UPDATE returns SET status = 'REFUNDED' WHERE id = $1`, [r.returnId])).rejects.toMatchObject({ constraint: 'returns_refunded_needs_refund' });
+    const old = (await query(`INSERT INTO returns(order_id, customer_id, reason, status) VALUES ($1,$2,'from before migration 006','REFUNDED') RETURNING id`, [r.orderId, customer.id])).rows[0].id;
+    expect((await post(support, `/returns/${old}/refund`)).body.error.code).toBe('REFUND_RECORD_MISSING');
+  });
+
+  it('a refund the provider already accepted is looked up, never sent again, and can still end as declined', async () => {
+    const r = await approvedReturn(3000);
+    paymentProvider.nextRefund = 'PENDING';
+    const id = (await post(support, r.path)).body.data.id;
+    provider.mockClear();
+    const lookup = vi.spyOn(paymentProvider, 'getRefund').mockImplementationOnce(async (ref) => ({ providerRefundId: ref, status: 'PENDING' }))
+      .mockImplementationOnce(async (ref) => ({ providerRefundId: ref, status: 'FAILED', failureReason: 'bank_rejected' }));
+    expect((await post(support, `/refunds/${id}/recheck`)).status).toBe(202);
+    expect((await post(support, `/refunds/${id}/recheck`)).body.error.code).toBe('REFUND_PROVIDER_FAILED');
+    expect([lookup.mock.calls.length, provider.mock.calls.length]).toEqual([2, 0]);
+    expect(await returnStatus(r.returnId)).toBe('APPROVED');
+    expect(await money(r.orderId)).toMatchObject({ order_refunded: 0, reserved: 0 });
+  });
+
+  it('an unknown refund is never sent again once the provider may have forgotten its key', async () => {
+    const r = await approvedReturn(3000);
+    paymentProvider.nextRefund = 'TIMEOUT';
+    await post(support, r.path);
+    const [u] = await rows(r.orderId);
+    await query(`UPDATE refunds SET created_at = now() - interval '25 hours' WHERE id = $1`, [u.id]);
+    provider.mockClear();
+    for (const path of [`/refunds/${u.id}/recheck`, r.path]) expect((await post(support, path)).body.error.code).toBe('REFUND_NEEDS_MANUAL_REVIEW');
+    expect(provider).not.toHaveBeenCalled();
+    expect(await money(r.orderId)).toMatchObject({ order_refunded: 0, reserved: 3000 }); // still held, so it cannot be refunded another way
+  });
+
+  it('a goodwill request repeated after a lost reply returns the first refund and says so', async () => {
+    const id = await orderPaying(10_000); const key = randomUUID();
+    const a = await goodwill(support, id, 100, key), b = await goodwill(support, id, 100, key);
+    expect([a.status, a.body.meta.replayed, b.status, b.body.meta.replayed, b.body.data.id]).toEqual([201, false, 200, true, a.body.data.id]);
   });
 
   it('refuses the same idempotency key for a different amount', async () => {
@@ -196,6 +229,15 @@ describe('second approver above 500 USD', () => {
     const id = await orderPaying(1_000_000);
     const res = await Promise.all([1, 2, 3, 4].map(() => goodwill(support, id, 30_000)));
     expect(res.map((x) => x.body.data.status).sort()).toEqual(['AWAITING_APPROVAL', 'AWAITING_APPROVAL', 'AWAITING_APPROVAL', 'SUCCEEDED']);
+  });
+
+  it.each([['suspended', `status = 'SUSPENDED'`], ['moved to another role', `role = 'WAREHOUSE'`]])('staff %s lose refund rights at once, even with a valid token', async (_n, change) => {
+    const r = await approvedReturn(60_000); const leaver = await makeUser('SUPPORT');
+    const id = (await post(support, r.path)).body.data.id;
+    await query(`UPDATE users SET ${change} WHERE id = $1`, [leaver.id]);
+    expect((await decide(leaver, id)).status).toBe(403);
+    expect((await goodwill(leaver, await orderPaying(10_000), 100)).status).toBe(403);
+    expect(provider).not.toHaveBeenCalled();
   });
 
   it('simultaneous approvals pay once; a decision cannot be changed afterwards', async () => {
