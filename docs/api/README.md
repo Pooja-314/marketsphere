@@ -29,7 +29,7 @@ The OpenAPI file and the Postman collection are generated from one route table (
 | 422 | Validation / business rule | `VALIDATION_FAILED`, `COUPON_LIMIT_REACHED`, `RETURN_NOT_ELIGIBLE` |
 | 423 | Account temporarily locked | `ACCOUNT_LOCKED` |
 | 429 | Rate limited (`Retry-After`) | `RATE_LIMITED` |
-| 502/503 | Provider failed / AI unavailable | `REFUND_PROVIDER_FAILED`, `AI_UNAVAILABLE`, `AI_DISABLED` |
+| 502/503 | Provider failed / AI unavailable | `REFUND_PROVIDER_FAILED`, `REFUND_OUTCOME_UNKNOWN`, `AI_UNAVAILABLE`, `AI_DISABLED` |
 
 ## Rate limits
 Global 600 req/min/IP · auth 10/min per IP+email · checkout 20/min · AI 20/min/user · uploads 10/min · feeds 5/min. Redis-backed (shared across replicas), with an in-process fallback when Redis is down. Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `Retry-After`.
@@ -37,7 +37,13 @@ Global 600 req/min/IP · auth 10/min per IP+email · checkout 20/min · AI 20/mi
 ## Idempotency
 `Idempotency-Key` (8–100 chars `[A-Za-z0-9_:-]`) is **required** on:
 `POST /orders`, `POST /orders/{id}/shipments`, `POST /inventory/adjustments`, `POST /refunds`.
-Replaying a key returns the original resource (200) instead of repeating the operation. Return refunds (`POST /returns/{id}/refund`) are idempotent by return id.
+Replaying a key returns the original resource (200) instead of repeating the operation. Return refunds (`POST /returns/{id}/refund`) are idempotent by return id. After a **declined** refund the same request makes a new attempt.
+
+## Refund rules
+Enforced in `apps/api/src/services/refunds.ts`, the single path for return, goodwill, AI and system refunds.
+- Above 500 USD (counted per order over refunds one person issued alone), or in any other currency, a refund stays `AWAITING_APPROVAL` (202) until a different SUPPORT/ADMIN user calls `POST /refunds/{id}/decision`. An AI refund already approved by a second person counts as approved.
+- Goodwill (`POST /refunds`) is limited to 15% of the amount originally paid, summed per order. There is no exception.
+- Only a provider confirmation makes a refund `SUCCEEDED` and its return `REFUNDED`. No answer = `UNKNOWN` (502 `REFUND_OUTCOME_UNKNOWN`): the amount stays reserved and `POST /refunds/{id}/recheck` asks again with the same key.
 
 ## Worked example: checkout to delivery
 ```http
@@ -61,7 +67,7 @@ Header `MS-Signature: t=<unix>,v1=<hex HMAC-SHA256(PAYMENT_WEBHOOK_SECRET, "<t>.
   "data": { "paymentId": "pi_a1b2c3", "amountMinor": 15491, "currency": "USD" } }
 ```
 Responses: `200 {"duplicate":false,"action":"order_paid"}` · replay → `200 {"duplicate":true}` · amount mismatch → `200 {"action":"amount_mismatch"}` (recorded, not applied) · captured after expiry → `200 {"action":"auto_refund"}` · bad signature → `400 INVALID_SIGNATURE`.
-Types: `payment.succeeded`, `payment.failed`, `refund.succeeded` (ignored: sandbox refunds confirm synchronously).
+Types: `payment.succeeded`, `payment.failed`, `refund.succeeded` (needs `refundId`; confirms a refund the provider first reported as pending → `refund_confirmed`).
 
 ### Carrier → `POST /api/v1/webhooks/shipping/{provider}`
 Same signature scheme with `SHIPPING_WEBHOOK_SECRET`.

@@ -212,12 +212,19 @@ async def decide(run_id: str, approval_id: str, decision: str, note: str | None,
         st.result = await run_tool(ap["action"], ap["proposed_args"], ctx, api, idempotency_key=ap["idempotency_key"])
         async with pool().connection() as c:
             await c.execute("UPDATE human_approvals SET status = 'EXECUTED', result = %s WHERE id = %s", (json.dumps(st.result), approval_id))
-        st.summary = f"Done: {ap['action'].replace('_', ' ')} completed ({st.result.get('status')})."
-        await _save(run_id, "COMPLETED", st)
+        if ap["risk_level"] == "FINANCIAL" and st.result.get("status") != "SUCCEEDED":  # accepted, but no money confirmed yet
+            st.summary = f"The refund is not complete yet ({st.result.get('status')}). Finish it on the returns and refunds page."
+            await _save(run_id, "ESCALATED", st)
+        else:
+            st.summary = f"Done: {ap['action'].replace('_', ' ')} completed ({st.result.get('status')})."
+            await _save(run_id, "COMPLETED", st)
     except ToolError as e:
         async with pool().connection() as c:
             await c.execute("UPDATE human_approvals SET status = 'FAILED', result = %s WHERE id = %s", (json.dumps({"code": e.code, "message": e.message}), approval_id))
-        st.summary = f"The action failed safely ({e.code}). No partial changes were made; support has been notified."
+        if ap["risk_level"] == "FINANCIAL" and e.code in {"TIMEOUT", "UPSTREAM_ERROR", "REFUND_OUTCOME_UNKNOWN"}:
+            st.summary = f"The refund's outcome is not confirmed ({e.code}). Check it on the returns and refunds page before trying again."
+        else:
+            st.summary = f"The action failed safely ({e.code}). No partial changes were made; support has been notified."
         await _save(run_id, "FAILED", st, e.code)
     return await get_run(run_id, ctx, check_owner=False)
 

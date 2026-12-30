@@ -1768,7 +1768,7 @@
           }
         },
         {
-          "name": "Refund a return (exactly once)",
+          "name": "Refund a return (exactly once; 202 = waiting for a second approver above 500 USD, or for the provider)",
           "request": {
             "method": "POST",
             "header": [
@@ -1803,7 +1803,7 @@
           }
         },
         {
-          "name": "Manual refund (idempotent; bounded by captured amount)",
+          "name": "Goodwill refund (idempotent; at most 15% of the amount paid per order; 202 = waiting for a second approver above 500 USD, or for the provider)",
           "request": {
             "method": "POST",
             "header": [
@@ -1840,6 +1840,113 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"orderId\": \"\",\n  \"amountMinor\": \"\",\n  \"reason\": \"\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Refunds waiting for a second approver or a provider answer",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/refunds",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "refunds"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Approve (must be a different person) or decline a refund above 500 USD",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/refunds/{{id}}/decision",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "refunds",
+                "{{id}}",
+                "decision"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Ask the provider again about an unconfirmed refund (same key, never pays twice)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/refunds/{{id}}/recheck",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "refunds",
+                "{{id}}",
+                "recheck"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
             }
           }
         }

@@ -7,7 +7,7 @@ import type { PaymentEvent } from '../adapters/payment.js';
 import { commitReservations } from './inventory.js';
 import { transition } from './orders.js';
 import { commission } from './pricing.js';
-import { issueRefund } from './refunds.js';
+import { issueRefund, settle } from './refunds.js';
 
 /**
  * Exactly-once webhook processing:
@@ -24,7 +24,14 @@ export async function processPaymentEvent(provider: string, ev: PaymentEvent) {
     const markEvent = (status: string, error?: string) =>
       query(`UPDATE payment_events SET status = $3, error = $4 WHERE provider = $1 AND event_id = $2`, [provider, ev.id, status, error ?? null], c);
 
-    if (ev.type === 'refund.succeeded') { await markEvent('IGNORED', 'refunds are confirmed synchronously in sandbox'); return { duplicate: false, action: 'ignored' }; }
+    if (ev.type === 'refund.succeeded') { // late confirmation of a refund the provider first reported as pending
+      const r = await query(`SELECT r.id FROM refunds r JOIN payments p ON p.id = r.payment_id WHERE p.provider = $1 AND p.provider_payment_id = $2
+          AND r.provider_refund_id = $3 AND r.amount_minor = $4 AND r.currency = $5`, [provider, ev.data.paymentId, ev.data.refundId ?? null, ev.data.amountMinor, ev.data.currency], c);
+      if (!r.rows[0]) { await markEvent('IGNORED', 'no matching refund'); return { duplicate: false, action: 'ignored' }; }
+      await settle(c, r.rows[0].id, { providerRefundId: ev.data.refundId!, status: 'SUCCEEDED' }, null);
+      await markEvent('PROCESSED');
+      return { duplicate: false, action: 'refund_confirmed' };
+    }
 
     const p = await query(`SELECT * FROM payments WHERE provider = $1 AND provider_payment_id = $2 FOR UPDATE`, [provider, ev.data.paymentId], c);
     const pay = p.rows[0];

@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { sign } from './signature.js';
 
 export interface PaymentIntent { providerPaymentId: string; clientSecret: string; status: 'REQUIRES_PAYMENT' }
-export interface ProviderRefund { providerRefundId: string; status: 'SUCCEEDED' | 'FAILED'; failureReason?: string }
+export interface ProviderRefund { providerRefundId: string; status: 'SUCCEEDED' | 'FAILED' | 'PENDING'; failureReason?: string }
 export interface PaymentEvent { id: string; type: 'payment.succeeded' | 'payment.failed' | 'refund.succeeded'; data: { paymentId: string; amountMinor: number; currency: string; refundId?: string; failureReason?: string }; created: number }
 
 export interface PaymentProvider {
@@ -23,13 +23,20 @@ export class SandboxPaymentProvider implements PaymentProvider {
   readonly name = 'sandbox';
   readonly isSandbox = true;
   public failNextRefund = false;
+  /** Next refund answers late: TIMEOUT throws after the refund was made, PENDING settles on the next call or webhook. */
+  public nextRefund: 'TIMEOUT' | 'PENDING' | null = null;
+  private declined = new Set<string>(); // a real provider repeats its first answer for the same key
   async createIntent(i: { amountMinor: number; currency: string; orderId: string; idempotencyKey: string }): Promise<PaymentIntent> {
     if (i.amountMinor <= 0) throw new Error('amount must be positive');
     const id = det('pi', i.idempotencyKey);
     return { providerPaymentId: id, clientSecret: `${id}_secret_${det('cs', id).slice(3, 15)}`, status: 'REQUIRES_PAYMENT' };
   }
   async refund(i: { providerPaymentId: string; amountMinor: number; idempotencyKey: string }): Promise<ProviderRefund> {
-    if (this.failNextRefund) { this.failNextRefund = false; return { providerRefundId: det('re', i.idempotencyKey), status: 'FAILED', failureReason: 'sandbox_forced_failure' }; }
+    if (this.failNextRefund) { this.failNextRefund = false; this.declined.add(i.idempotencyKey); }
+    const late = this.nextRefund; this.nextRefund = null;
+    if (late === 'TIMEOUT') throw new Error('sandbox_forced_timeout');
+    if (late === 'PENDING') return { providerRefundId: det('re', i.idempotencyKey), status: 'PENDING' };
+    if (this.declined.has(i.idempotencyKey)) return { providerRefundId: det('re', i.idempotencyKey), status: 'FAILED', failureReason: 'sandbox_forced_failure' };
     return { providerRefundId: det('re', i.idempotencyKey), status: 'SUCCEEDED' };
   }
   /** Simulates the provider calling our webhook after the customer confirms the card. */
