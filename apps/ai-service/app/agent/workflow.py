@@ -180,23 +180,27 @@ async def _propose(run_id: str, st: AgentState, ctx: UserContext, action: str, a
 
 
 async def decide(run_id: str, approval_id: str, decision: str, note: str | None, ctx: UserContext, api: ExpressClient) -> dict:
+    # One connection, released before anything else runs: get_run/_save/run_tool take their own. Calling them while
+    # holding this one makes N concurrent repeats need 2N connections and stalls the whole pool.
     async with pool().connection() as c, c.transaction():
         run = await (await c.execute("SELECT * FROM agent_executions WHERE id = %s FOR UPDATE", (run_id,))).fetchone()
         ap = await (await c.execute("SELECT * FROM human_approvals WHERE id = %s AND execution_id = %s FOR UPDATE", (approval_id, run_id))).fetchone()
         if not run or not ap:
             raise AgentError("NOT_FOUND", "Run or approval not found", 404)
-        if ap["status"] != "PENDING":
-            return {"replayed": True, **(await get_run(run_id, ctx, check_owner=False))}  # idempotent double-click
+        # Who may decide is checked before the replay shortcut, which returns the run's contents.
         if ap["risk_level"] == "SELF_SERVICE" and str(ap["requested_by"]) != ctx.id:
             raise AgentError("FORBIDDEN", "Only the requesting customer can confirm this action", 403)
-        if ap["risk_level"] == "FINANCIAL":
-            if ctx.role not in {"SUPPORT", "ADMIN"}:
-                raise AgentError("FORBIDDEN", "Financial actions require a support/admin approver", 403)
-            if str(ap["requested_by"]) == ctx.id:
+        if ap["risk_level"] == "FINANCIAL" and ctx.role not in {"SUPPORT", "ADMIN"}:
+            raise AgentError("FORBIDDEN", "Financial actions require a support/admin approver", 403)
+        replayed = ap["status"] != "PENDING"
+        if not replayed:
+            if ap["risk_level"] == "FINANCIAL" and str(ap["requested_by"]) == ctx.id:
                 raise AgentError("FOUR_EYES_REQUIRED", "A different staff member must approve this refund", 403)
-        new = "APPROVED" if decision == "APPROVE" else "REJECTED"
-        await c.execute("UPDATE human_approvals SET status = %s, decided_by = %s, decided_at = now(), decision_note = %s WHERE id = %s", (new, ctx.id, note, approval_id))
-        await c.execute("UPDATE agent_executions SET state = %s, updated_at = now() WHERE id = %s", ("EXECUTING" if new == "APPROVED" else "REJECTED", run_id))
+            new = "APPROVED" if decision == "APPROVE" else "REJECTED"
+            await c.execute("UPDATE human_approvals SET status = %s, decided_by = %s, decided_at = now(), decision_note = %s WHERE id = %s", (new, ctx.id, note, approval_id))
+            await c.execute("UPDATE agent_executions SET state = %s, updated_at = now() WHERE id = %s", ("EXECUTING" if new == "APPROVED" else "REJECTED", run_id))
+    if replayed:
+        return {"replayed": True, **(await get_run(run_id, ctx, check_owner=False))}  # idempotent double-click
     log("info", "agent action decision recorded", runId=run_id, action=ap["action"], decision=new, approverRole=ctx.role)
     st = AgentState.model_validate_json(json.dumps(run["checkpoint"]) if isinstance(run["checkpoint"], dict) else run["checkpoint"])
     if new == "REJECTED":

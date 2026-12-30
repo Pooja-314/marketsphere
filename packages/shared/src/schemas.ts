@@ -1,5 +1,15 @@
 import { z } from 'zod';
 
+// Zod 4's default ("Too small: expected string to have >=2 characters") is shown to shoppers in forms.
+z.config({
+  customError: (issue) => {
+    if (issue.origin !== 'string') return undefined;
+    if (issue.code === 'too_small') return `String must contain at least ${issue.minimum} character(s)`;
+    if (issue.code === 'too_big') return `String must contain at most ${issue.maximum} character(s)`;
+    return undefined;
+  }
+});
+
 const password = z.string().min(10, 'Password must be at least 10 characters').max(128)
   .regex(/[A-Za-z]/, 'Password needs a letter').regex(/[0-9]/, 'Password needs a number');
 

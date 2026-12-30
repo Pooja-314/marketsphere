@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { api, makeUser, makeProduct, paidOrder } from './helpers.js';
 import { query } from '../src/lib/db.js';
@@ -33,16 +33,6 @@ describe('platform hardening', () => {
     expect(big.status).toBe(413);
     expect((await api().get('/api/v1/nope')).body.error.code).toBe('NOT_FOUND');
     expect((await api().get('/api/v1/products/not-a-uuid')).body.error.code).toBe('INVALID_ID');
-  });
-  it('rate limits login attempts per IP+email (429 with Retry-After)', async () => {
-    process.env.RATE_LIMIT_DISABLED = 'false';
-    try {
-      const codes: number[] = [];
-      for (let i = 0; i < 12; i++) codes.push((await api().post('/api/v1/auth/login').send({ email: 'ratelimit@test.dev', password: 'WrongPassword1' })).status);
-      expect(codes.filter((c) => c === 429).length).toBeGreaterThan(0);
-      const r = await api().post('/api/v1/auth/login').send({ email: 'ratelimit@test.dev', password: 'WrongPassword1' });
-      expect(r.headers['retry-after']).toBeDefined();
-    } finally { process.env.RATE_LIMIT_DISABLED = 'true'; }
   });
   it('readiness reports DB ok and degraded optional dependencies; metrics are exposed', async () => {
     const r = await api().get('/health/ready');
@@ -111,5 +101,56 @@ describe('schema guards (regression protection for incidents)', () => {
     expect(checks).toContain('inventory_reserved_le_on_hand');
     const uniq = (await query(`SELECT conname FROM pg_constraint WHERE contype = 'u' AND conrelid = 'payment_events'::regclass`)).rows;
     expect(uniq.length).toBeGreaterThan(0); // (provider, event_id) dedupe
+  });
+});
+
+describe('login rate limit (10 attempts per IP+email in each clock minute)', () => {
+  const MINUTE_START = Date.parse('2026-01-01T12:00:00Z');
+  const at = (seconds: number) => vi.setSystemTime(MINUTE_START + seconds * 1000);
+  const attempt = (email: string) => api().post('/api/v1/auth/login').send({ email, password: 'WrongPassword1' });
+  const attempts = async (email: string, count: number) => {
+    const codes: number[] = [];
+    for (let i = 0; i < count; i++) codes.push((await attempt(email)).status);
+    return codes;
+  };
+  const allowed = (count: number) => Array(count).fill(401);
+
+  beforeEach(() => {
+    // Only Date is faked: the limiter reads it, while HTTP and the database need real timers.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    process.env.RATE_LIMIT_DISABLED = 'false';
+  });
+  afterEach(() => {
+    process.env.RATE_LIMIT_DISABLED = 'true';
+    vi.useRealTimers();
+  });
+
+  it('blocks the 11th attempt in one window with Retry-After, and only for that email', async () => {
+    at(0);
+    expect(await attempts('same-window@test.dev', 5)).toEqual(allowed(5));
+    at(59.999);
+    expect(await attempts('same-window@test.dev', 5)).toEqual(allowed(5));
+    const blocked = await attempt('same-window@test.dev');
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.code).toBe('RATE_LIMITED');
+    expect(blocked.headers['retry-after']).toBe('60');
+    expect((await attempt('someone-else@test.dev')).status).toBe(401);
+  });
+
+  // Regression: 12 attempts split over a minute change used to fail this suite at random.
+  it('counts each window separately when attempts straddle a minute boundary', async () => {
+    at(59.9);
+    expect(await attempts('straddle@test.dev', 6)).toEqual(allowed(6));
+    at(60);
+    expect(await attempts('straddle@test.dev', 12)).toEqual([...allowed(10), 429, 429]);
+  });
+
+  it('allows attempts again once the window has expired', async () => {
+    at(0);
+    expect((await attempts('expiry@test.dev', 11)).at(-1)).toBe(429);
+    at(59.999);
+    expect((await attempt('expiry@test.dev')).status).toBe(429);
+    at(60);
+    expect((await attempt('expiry@test.dev')).status).toBe(401);
   });
 });

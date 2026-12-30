@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from app import tools
@@ -48,6 +50,26 @@ async def test_customer_return_needs_own_confirmation_and_is_idempotent(client, 
 async def test_ineligible_order_completes_without_proposing_anything(client, fx):
     run = await start(client, "I want to return the board from MS-100002")
     assert run["state"] == "COMPLETED" and "returns open after delivery" in run["summary"] and run["approvals"] == []
+
+
+async def test_repeated_approvals_beyond_pool_size_execute_once_and_leak_nothing(client, fx):
+    """Regression: the replay path opened a second connection while holding the first, so repeats starved the pool."""
+    run = await start(client, "I want to return order MS-100001")
+    repeats = pool().max_size * 3
+    responses = await asyncio.wait_for(asyncio.gather(*(decide(client, run, "APPROVE", headers()) for _ in range(repeats))), timeout=15)
+    assert {r.status_code for r in responses} == {200}
+    assert sum("replayed" not in r.json()["data"] for r in responses) == 1
+    assert fx.count("POST", "/returns") == 1
+    async with pool().connection() as c:  # still usable, and every other connection is back
+        await c.execute("SELECT 1")
+        stats = pool().get_stats()
+        assert stats["pool_size"] - stats["pool_available"] == 1 and stats.get("requests_waiting", 0) == 0
+
+
+async def test_a_stranger_cannot_read_a_run_by_replaying_its_decision(client, fx):
+    run = await start(client, "I want to return order MS-100001")
+    assert (await decide(client, run, "APPROVE", headers())).status_code == 200
+    assert (await decide(client, run, "APPROVE", headers(user="customer2"))).status_code == 403
 
 
 async def test_financial_refund_requires_a_second_staff_approver(client, fx):
