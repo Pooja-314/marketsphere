@@ -12,6 +12,12 @@
 
 ---
 
+## Problem
+
+A marketplace has to keep several independent sellers, one shared checkout and a warehouse in agreement. The hard parts are the last unit in stock, payments that are retried, partial returns, and support staff who need help without giving an AI the power to move money.
+
+**Demonstration video:** not published yet. The recording script is in [docs/demo-script.md](docs/demo-script.md); add the YouTube link here after uploading.
+
 ## Highlights
 
 - **Concurrency-safe inventory**: the last unit can only be reserved once (conditional `UPDATE` under row lock plus `CHECK (reserved <= on_hand)`). Verified with 10-way, 30-way and 100-way races.
@@ -142,3 +148,35 @@ docs/           architecture, database, api, ai, deployment, security, incidents
 Next.js 15 (App Router) · React 19 · TypeScript · Tailwind · TanStack Query · React Hook Form + Zod · Recharts | Node 22 · Express · Zod · pino | Python · FastAPI · Pydantic · psycopg 3 | PostgreSQL 16 + pgvector · Redis 7 · BullMQ | Vitest · Supertest · React Testing Library · pytest · HTTPX · Playwright | Docker · GitHub Actions.
 
 **Query layer: `pg` + versioned SQL migrations instead of Prisma.** The handbook lets the learner choose and justify the query layer. Prisma's engine binaries could not be downloaded in the build environment, so Prisma code could not have been tested, and shipping untested ORM code would break the "no unverified claims" rule. Raw parameterised SQL is also the better fit for this domain: the critical paths depend on `SELECT … FOR UPDATE`, conditional `UPDATE … WHERE on_hand - reserved >= $qty`, `ON CONFLICT DO NOTHING` inboxes, partial unique indexes, `CHECK` constraints, generated `tsvector` columns and pgvector, all of which are explicit and reviewable in SQL. Every query uses bound parameters, so there is no string interpolation of user input. See [ADR-001](docs/architecture/README.md#adr-001-pg--sql-migrations-instead-of-prisma).
+
+## AI evaluation: mock and live results are different things
+
+The 100 % scores in the repository come from the **mock** model. They show that the pipeline works, not how good a real model's answers are. No live run has been recorded yet.
+
+```bash
+cd apps/ai-service
+# LLM_PROVIDER=openai, LLM_BASE_URL, LLM_MODEL, LLM_API_KEY, EMBEDDING_PROVIDER=openai, EMBEDDING_MODEL, EMBEDDING_DIM=256
+python -m app.evals.run --out ../../docs/evidence/ai-eval-live-<date>
+```
+
+The command re-embeds the documents and products before it starts. Chat and embeddings use the same `LLM_BASE_URL`, so the provider must offer both. The report names the provider and embeddings it used.
+
+## Security
+
+Role checks in the API, not only in the interface; signed user context between services; retrieval filtered by permission; refunds need a second staff member. Details: [docs/security.md](docs/security.md).
+
+## What is simulated
+
+| Area | Status | What it really does |
+|---|---|---|
+| Checkout, stock, orders, settlements | Real | PostgreSQL transactions and constraints |
+| Payments, shipping | **Simulated** | Sandbox adapters with deterministic references |
+| Email | **Simulated** | Written to the log |
+| File storage | Real, local disk | No S3 adapter; uploads are not virus-scanned |
+| LLM | **Simulated** by default | Deterministic mock. Any OpenAI-compatible provider can be configured. |
+| Embeddings | **Simulated** by default | Word hashing. It matches words, not meaning. |
+| Return agent | Real workflow | The model only classifies the request. Every write needs a person's approval. |
+
+## Limitations
+
+See [docs/known-limitations.md](docs/known-limitations.md).
