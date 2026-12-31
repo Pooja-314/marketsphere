@@ -1,4 +1,5 @@
-import { RETURN_TRANSITIONS, type ReturnStatus } from '@marketsphere/shared';
+import type { Request } from 'express';
+import { RETURN_TRANSITIONS, can, type ReturnStatus } from '@marketsphere/shared';
 import { query, tx } from '../lib/db.js';
 import { conflict, notFound, unprocessable } from '../lib/errors.js';
 import { notify } from '../lib/outbox.js';
@@ -69,24 +70,33 @@ export async function moveReturn(returnId: string, to: ReturnStatus, actorId: st
   });
 }
 
+/**
+ * Who asked for an AI-proposed refund, when `approverId` is the different staff member who approved exactly this return.
+ * Read from the approval record itself: the request only carries the approver's credentials.
+ */
+async function agentInitiator(approvalKey: string, returnId: string, approverId: string) {
+  const r = await query(`SELECT a.requested_by, u.role FROM human_approvals a JOIN users u ON u.id = a.requested_by AND u.status = 'ACTIVE'
+    WHERE a.idempotency_key = $1 AND a.action = 'issue_return_refund' AND a.risk_level = 'FINANCIAL' AND a.status = 'APPROVED'
+      AND a.proposed_args->>'returnId' = $2 AND a.decided_by = $3 AND a.requested_by <> $3`, [approvalKey, returnId, approverId]);
+  return r.rows[0] && can(r.rows[0].role, 'refund:issue') ? (r.rows[0].requested_by as string) : null;
+}
+
 /** Refund the value of returned lines. Idempotency key derives from the return id -> never refunded twice. */
-export async function refundReturn(returnId: string, actorId: string) {
+export async function refundReturn(returnId: string, req: Request) {
   const r = await query(`SELECT * FROM returns WHERE id = $1`, [returnId]);
   const ret = r.rows[0];
   if (!ret) throw notFound('Return');
   if (ret.status === 'REFUNDED') {
     const existing = await query(`SELECT * FROM refunds WHERE return_id = $1 AND status = 'SUCCEEDED'`, [returnId]);
+    if (!existing.rows[0]) throw conflict('REFUND_RECORD_MISSING', 'This return is marked refunded but has no confirmed refund; it needs manual review');
     return { refund: existing.rows[0], replayed: true };
   }
   if (!['APPROVED', 'RECEIVED'].includes(ret.status)) throw conflict('RETURN_NOT_APPROVED', 'Return must be approved before refunding');
-  const items = await query(`SELECT ri.quantity, oi.quantity AS ordered, oi.line_total_minor, oi.id FROM return_items ri JOIN order_items oi ON oi.id = ri.order_item_id WHERE ri.return_id = $1`, [returnId]);
+  const items = await query(`SELECT ri.quantity, oi.quantity AS ordered, oi.line_total_minor FROM return_items ri JOIN order_items oi ON oi.id = ri.order_item_id WHERE ri.return_id = $1`, [returnId]);
   const amount = items.rows.reduce((a, it) => a + Math.floor((it.line_total_minor * it.quantity) / it.ordered), 0);
-  const out = await issueRefund({ orderId: ret.order_id, amountMinor: amount, reason: `Return ${returnId}`, actorId, idempotencyKey: `return:${returnId}`, returnId });
-  await tx(async (c) => {
-    const cur = await query(`SELECT status FROM returns WHERE id = $1 FOR UPDATE`, [returnId], c);
-    if (cur.rows[0].status === 'REFUNDED') return; // finalised by a concurrent call
-    await query(`UPDATE returns SET status = 'REFUNDED' WHERE id = $1`, [returnId], c);
-    for (const it of items.rows) await query(`UPDATE order_items SET refunded_qty = LEAST(quantity, refunded_qty + $2) WHERE id = $1`, [it.id, it.quantity], c);
-  });
-  return out;
+  const me = req.user!.id;
+  const approvalKey = req.header('idempotency-key');
+  const initiator = approvalKey ? await agentInitiator(approvalKey, returnId, me) : null;
+  return issueRefund({ orderId: ret.order_id, amountMinor: amount, reason: `Return ${returnId}: ${ret.reason}`, actorId: initiator ?? me,
+    approverId: initiator ? me : undefined, idempotencyKey: `return:${returnId}`, returnId, req });
 }

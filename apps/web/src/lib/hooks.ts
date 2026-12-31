@@ -11,8 +11,8 @@ export function useApi<T = any>(key: unknown[], path: string, enabled = true) {
 }
 
 /** Mutation helper: toasts success/failure with the API's safe error message and invalidates related queries. */
-export function useAction<V = void>(fn: (v: V) => Promise<unknown>, opts: { success?: string; invalidate?: unknown[][] } = {}) {
+export function useAction<V = void>(fn: (v: V) => Promise<unknown>, opts: { success?: string | ((r: any) => string); invalidate?: unknown[][] } = {}) {
   const qc = useQueryClient(); const toast = useToast();
-  return useMutation({ mutationFn: fn, onSuccess: () => { opts.invalidate?.forEach((k) => qc.invalidateQueries({ queryKey: k })); if (opts.success) toast('success', opts.success); },
+  return useMutation({ mutationFn: fn, onSuccess: (r) => { opts.invalidate?.forEach((k) => qc.invalidateQueries({ queryKey: k })); if (opts.success) toast('success', typeof opts.success === 'string' ? opts.success : opts.success(r)); },
     onError: (e) => toast('error', e instanceof ApiError ? e.message : 'Something went wrong') });
 }

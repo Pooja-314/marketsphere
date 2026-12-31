@@ -33,7 +33,7 @@ const STATUS: Record<string, string> = {
   RETURN_REQUESTED: 'amber', PARTIALLY_REFUNDED: 'gold', REFUNDED: 'gray', REQUESTED: 'amber', APPROVED: 'green', REJECTED: 'red', RECEIVED: 'blue',
   ACTIVE: 'green', DRAFT: 'gray', ARCHIVED: 'gray', BLOCKED: 'red', SUSPENDED: 'red', OPEN: 'amber', RESOLVED: 'green', INVESTIGATING: 'blue',
   SUCCEEDED: 'green', FAILED: 'red', PENDING: 'amber', LABEL_CREATED: 'gray', IN_TRANSIT: 'blue', OUT_FOR_DELIVERY: 'blue', EXCEPTION: 'red',
-  COMPLETED: 'green', AWAITING_APPROVAL: 'gold', ESCALATED: 'amber', EXECUTED: 'green'
+  COMPLETED: 'green', AWAITING_APPROVAL: 'gold', UNKNOWN: 'red', ESCALATED: 'amber', EXECUTED: 'green'
 };
 export const Badge = ({ children, tone = 'gray', className }: { children: ReactNode; tone?: keyof typeof TONES; className?: string }) =>
   <span className={clsx('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset', TONES[tone], className)}>{children}</span>;

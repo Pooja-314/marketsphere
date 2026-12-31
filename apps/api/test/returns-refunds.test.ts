@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { api, makeUser, makeProduct, paidOrder, deliveredOrder, stockOf } from './helpers.js';
 import { query } from '../src/lib/db.js';
 import { paymentProvider } from '../src/adapters/payment.js';
+import { issueRefund } from '../src/services/refunds.js';
 
 describe('returns and refunds', () => {
   it('full flow: request -> approve -> receive (restock) -> refund; refund is never duplicated', async () => {
@@ -44,18 +45,31 @@ describe('returns and refunds', () => {
     expect(late.body.error.details.reasons[0]).toMatch(/window/);
   });
 
-  it('manual refunds: idempotent by key, concurrency-safe, bounded by the captured amount', async () => {
+  it('goodwill refunds: idempotent by key, concurrency-safe, and racing requests cannot exceed the 15% limit', async () => {
     const s = await makeUser('SELLER'); const p = await makeProduct(s, 5, 10000);
     const c = await makeUser('CUSTOMER'); const sup = await makeUser('SUPPORT');
     const order = await paidOrder(c, p.variantId);
     const total = (await query(`SELECT total_minor FROM orders WHERE id = $1`, [order.id])).rows[0].total_minor;
     const key = randomUUID();
-    const same = await Promise.all([1, 2, 3, 4].map(() => api().post('/api/v1/refunds').set(sup.auth).set('Idempotency-Key', key).send({ orderId: order.id, amountMinor: 1000, reason: 'Goodwill credit' })));
+    const same = await Promise.all([1, 2, 3, 4].map(() => api().post('/api/v1/refunds').set(sup.auth).set('Idempotency-Key', key).send({ orderId: order.id, amountMinor: 500, reason: 'Goodwill credit' })));
     expect(new Set(same.map((r) => r.body.data.id)).size).toBe(1);
-    // Different keys racing for more than the balance: total refunded can never exceed the captured amount.
-    const race = await Promise.all([1, 2, 3].map(() => api().post('/api/v1/refunds').set(sup.auth).set('Idempotency-Key', randomUUID()).send({ orderId: order.id, amountMinor: total - 1000, reason: 'Race refund' })));
+    const rest = Math.floor(total * 15 / 100) - 500;
+    const race = await Promise.all([1, 2, 3].map(() => api().post('/api/v1/refunds').set(sup.auth).set('Idempotency-Key', randomUUID()).send({ orderId: order.id, amountMinor: rest, reason: 'Race refund' })));
     expect(race.filter((r) => r.status === 201)).toHaveLength(1);
-    expect(race.filter((r) => r.status === 409).every((r) => r.body.error.code === 'REFUND_EXCEEDS_BALANCE')).toBe(true);
+    expect(race.filter((r) => r.status === 409).every((r) => r.body.error.code === 'GOODWILL_LIMIT_EXCEEDED')).toBe(true);
+    const o = (await query(`SELECT status, refunded_minor FROM orders WHERE id = $1`, [order.id])).rows[0];
+    expect(o).toEqual({ status: 'PARTIALLY_REFUNDED', refunded_minor: rest + 500 });
+  });
+
+  it('different keys racing for more than the balance can never refund more than was captured', async () => {
+    const s = await makeUser('SELLER'); const p = await makeProduct(s, 5, 10000); const c = await makeUser('CUSTOMER');
+    const order = await paidOrder(c, p.variantId);
+    const total = (await query(`SELECT total_minor FROM orders WHERE id = $1`, [order.id])).rows[0].total_minor;
+    const issue = (amountMinor: number) => issueRefund({ orderId: order.id, amountMinor, reason: 'System race', actorId: null, idempotencyKey: randomUUID() });
+    await issue(1000);
+    const race = await Promise.allSettled([1, 2, 3].map(() => issue(total - 1000)));
+    expect(race.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(race.filter((r) => r.status === 'rejected').every((r: any) => r.reason.code === 'REFUND_EXCEEDS_BALANCE')).toBe(true);
     const o = (await query(`SELECT status, refunded_minor, total_minor FROM orders WHERE id = $1`, [order.id])).rows[0];
     expect(o.refunded_minor).toBe(o.total_minor);
     expect(o.status).toBe('REFUNDED');
@@ -66,7 +80,7 @@ describe('returns and refunds', () => {
     const c = await makeUser('CUSTOMER'); const sup = await makeUser('SUPPORT');
     const order = await paidOrder(c, p.variantId);
     paymentProvider.failNextRefund = true;
-    const r = await api().post('/api/v1/refunds').set(sup.auth).set('Idempotency-Key', randomUUID()).send({ orderId: order.id, amountMinor: 1000, reason: 'Will fail' });
+    const r = await api().post('/api/v1/refunds').set(sup.auth).set('Idempotency-Key', randomUUID()).send({ orderId: order.id, amountMinor: 500, reason: 'Will fail' });
     expect(r.status).toBe(502);
     expect(r.body.error.code).toBe('REFUND_PROVIDER_FAILED');
     expect((await query(`SELECT refunded_minor FROM payments WHERE order_id = $1`, [order.id])).rows[0].refunded_minor).toBe(0);

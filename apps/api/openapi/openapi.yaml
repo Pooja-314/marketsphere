@@ -529,6 +529,7 @@ components:
           - order_paid
           - payment_failed
           - auto_refund
+          - refund_confirmed
           - amount_mismatch
           - none
           - ignored
@@ -591,6 +592,46 @@ components:
           type: integer
         reason:
           type: string
+    RefundDecision:
+      type: object
+      required:
+      - decision
+      properties:
+        decision:
+          type: string
+          enum:
+          - APPROVE
+          - REJECT
+    RefundResult:
+      type: object
+      properties:
+        id:
+          type: string
+        amount_minor:
+          $ref: '#/components/schemas/Money'
+        currency:
+          type: string
+        status:
+          type: string
+          enum:
+          - AWAITING_APPROVAL
+          - PENDING
+          - UNKNOWN
+          - SUCCEEDED
+          - FAILED
+          - REJECTED
+        created_by:
+          type:
+          - string
+          - 'null'
+        approved_by:
+          type:
+          - string
+          - 'null'
+        provider_refund_id:
+          type:
+          - string
+          - 'null'
     Review:
       type: object
       properties:
@@ -3991,7 +4032,7 @@ paths:
     post:
       tags:
       - Returns & refunds
-      summary: Refund a return (exactly once)
+      summary: Refund a return (exactly once; 202 = waiting for a second approver above 500 USD, or for the provider)
       operationId: post_returns_id_refund
       parameters:
       - name: id
@@ -4003,80 +4044,15 @@ paths:
       - bearerAuth: []
       description: 'Roles: SUPPORT|ADMIN.'
       responses:
-        '200':
+        '201':
           description: Success
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  data: {}
-        '401':
-          description: Missing/invalid/revoked token
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: UNAUTHORIZED
-                  message: Authentication required
-                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
-        '403':
-          description: Authenticated but role lacks permission
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: FORBIDDEN
-                  message: You do not have permission to perform this action
-                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
-        '429':
-          description: Rate limited (see Retry-After)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: RATE_LIMITED
-                  message: Too many requests, please slow down
-                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
-  /api/v1/refunds:
-    post:
-      tags:
-      - Returns & refunds
-      summary: Manual refund (idempotent; bounded by captured amount)
-      operationId: post_refunds
-      parameters:
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 8
-          maxLength: 100
-        description: Replaying the same key returns the original result (200) instead of repeating the operation.
-      security:
-      - bearerAuth: []
-      description: 'Roles: SUPPORT|ADMIN.'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Refund'
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data: {}
+                  data:
+                    $ref: '#/components/schemas/RefundResult'
         '401':
           description: Missing/invalid/revoked token
           content:
@@ -4100,15 +4076,105 @@ paths:
                   message: You do not have permission to perform this action
                   requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
         '409':
-          description: Refund amount exceeds the refundable balance
+          description: Return must be approved before refunding
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
                 error:
-                  code: REFUND_EXCEEDS_BALANCE
-                  message: Refund amount exceeds the refundable balance
+                  code: RETURN_NOT_APPROVED
+                  message: Return must be approved before refunding
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '429':
+          description: Rate limited (see Retry-After)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: RATE_LIMITED
+                  message: Too many requests, please slow down
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '502':
+          description: The payment provider declined the refund; no money was moved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: REFUND_PROVIDER_FAILED
+                  message: The payment provider declined the refund; no money was moved
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+  /api/v1/refunds:
+    post:
+      tags:
+      - Returns & refunds
+      summary: Goodwill refund (idempotent; at most 15% of the amount paid per order; 202 = waiting for a second approver above 500 USD, or for
+        the provider)
+      operationId: post_refunds
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Replaying the same key returns the original result (200) instead of repeating the operation.
+      security:
+      - bearerAuth: []
+      description: 'Roles: SUPPORT|ADMIN.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Refund'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RefundResult'
+        '401':
+          description: Missing/invalid/revoked token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: UNAUTHORIZED
+                  message: Authentication required
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '403':
+          description: Authenticated but role lacks permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: FORBIDDEN
+                  message: You do not have permission to perform this action
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '409':
+          description: Goodwill refunds are limited to 15% of the amount paid for the order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: GOODWILL_LIMIT_EXCEEDED
+                  message: Goodwill refunds are limited to 15% of the amount paid for the order
                   requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
         '422':
           description: Validation failed
@@ -4142,6 +4208,231 @@ paths:
                 error:
                   code: REFUND_PROVIDER_FAILED
                   message: The payment provider declined the refund; no money was moved
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+    get:
+      tags:
+      - Returns & refunds
+      summary: Refunds waiting for a second approver or a provider answer
+      operationId: get_refunds
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: string
+      - name: pageSize
+        in: query
+        schema:
+          type: string
+      security:
+      - bearerAuth: []
+      description: 'Roles: SUPPORT|ADMIN.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {}
+        '401':
+          description: Missing/invalid/revoked token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: UNAUTHORIZED
+                  message: Authentication required
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '403':
+          description: Authenticated but role lacks permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: FORBIDDEN
+                  message: You do not have permission to perform this action
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '429':
+          description: Rate limited (see Retry-After)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: RATE_LIMITED
+                  message: Too many requests, please slow down
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+  /api/v1/refunds/{id}/decision:
+    post:
+      tags:
+      - Returns & refunds
+      summary: Approve (must be a different person) or decline a refund above 500 USD
+      operationId: post_refunds_id_decision
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - bearerAuth: []
+      description: 'Roles: SUPPORT|ADMIN.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundDecision'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RefundResult'
+        '401':
+          description: Missing/invalid/revoked token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: UNAUTHORIZED
+                  message: Authentication required
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '403':
+          description: Authenticated but role lacks permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: FORBIDDEN
+                  message: You do not have permission to perform this action
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '409':
+          description: This refund is SUCCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: REFUND_ALREADY_DECIDED
+                  message: This refund is SUCCEEDED
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: VALIDATION_FAILED
+                  message: Request validation failed
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '429':
+          description: Rate limited (see Retry-After)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: RATE_LIMITED
+                  message: Too many requests, please slow down
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+  /api/v1/refunds/{id}/recheck:
+    post:
+      tags:
+      - Returns & refunds
+      summary: Ask the provider again about an unconfirmed refund (same key, never pays twice)
+      operationId: post_refunds_id_recheck
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      security:
+      - bearerAuth: []
+      description: 'Roles: SUPPORT|ADMIN.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RefundResult'
+        '401':
+          description: Missing/invalid/revoked token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: UNAUTHORIZED
+                  message: Authentication required
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '403':
+          description: Authenticated but role lacks permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: FORBIDDEN
+                  message: You do not have permission to perform this action
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '409':
+          description: This refund is SUCCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: REFUND_NOT_UNSETTLED
+                  message: This refund is SUCCEEDED
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '429':
+          description: Rate limited (see Retry-After)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: RATE_LIMITED
+                  message: Too many requests, please slow down
+                  requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
+        '502':
+          description: The payment provider did not confirm this refund. Check it again before issuing another
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: REFUND_OUTCOME_UNKNOWN
+                  message: The payment provider did not confirm this refund. Check it again before issuing another
                   requestId: 6f1c2b9e-1d1a-4a43-9a51-2a0d6c0f9c11
   /api/v1/reviews:
     post:

@@ -26,6 +26,7 @@ class FakeExpress:
         self.returns: dict[str, dict] = {}
         self.refunds_by_key: dict[str, dict] = {}
         self.fail_refunds = False
+        self.refund_status = "SUCCEEDED"  # or AWAITING_APPROVAL / UNKNOWN
 
     def _who(self, req):
         return TOKENS.get(req.headers.get("authorization", "").removeprefix("Bearer "))
@@ -75,6 +76,10 @@ class FakeExpress:
                 return httpx.Response(403, json={"error": {"code": "FORBIDDEN", "message": "no permission"}})
             if self.fail_refunds:
                 return httpx.Response(502, json={"error": {"code": "REFUND_PROVIDER_FAILED", "message": "declined"}})
+            if self.refund_status == "UNKNOWN":
+                return httpx.Response(502, json={"error": {"code": "REFUND_OUTCOME_UNKNOWN", "message": "not confirmed"}})
+            if self.refund_status != "SUCCEEDED":
+                return httpx.Response(202, json={"data": {"id": str(uuid.uuid4()), "amount_minor": 34900, "status": self.refund_status}})
             key = f"{parts[1]}"  # Express derives the refund key from the return id (exactly-once per return)
             if key not in self.refunds_by_key:
                 self.refunds_by_key[key] = {"id": str(uuid.uuid4()), "amount_minor": 34900, "status": "SUCCEEDED"}

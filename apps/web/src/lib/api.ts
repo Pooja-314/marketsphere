@@ -24,6 +24,12 @@ export async function refreshSession(): Promise<string | null> {
 
 export const newIdempotencyKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
+/** Same content = same key, also after a lost connection or page reload, so sending it again cannot repeat it. */
+export async function contentIdempotencyKey(...parts: (string | number)[]) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(parts)));
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 type Opts = { method?: string; body?: unknown; idempotencyKey?: string; signal?: AbortSignal; form?: FormData; auth?: boolean };
 
 export async function api<T = any>(path: string, opts: Opts = {}, retried = false): Promise<{ data: T; meta?: any }> {

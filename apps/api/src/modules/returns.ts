@@ -9,7 +9,7 @@ import { authenticate, requirePermission } from '../middleware/auth.js';
 import { idempotencyKey } from '../middleware/idempotency.js';
 import { audit } from '../lib/audit.js';
 import { requestReturn, moveReturn, refundReturn } from '../services/returns.js';
-import { issueRefund } from '../services/refunds.js';
+import { decideRefund, issueRefund, recheckRefund } from '../services/refunds.js';
 import { loadOrderFor } from './orders.js';
 
 export const returnsRouter = Router();
@@ -43,10 +43,12 @@ returnsRouter.patch('/returns/:id', authenticate, requirePermission('return:revi
     ok(res, r);
   }));
 
+/** 201 refunded now, 200 already refunded, 202 not refunded yet (waiting for a second approver or the provider). */
+const refundStatus = (refund: { status: string }, replayed: boolean) => (refund.status !== 'SUCCEEDED' ? 202 : replayed ? 200 : 201);
+
 returnsRouter.post('/returns/:id/refund', authenticate, requirePermission('refund:issue'), ah(async (req, res) => {
-  const out = await refundReturn(req.params.id, req.user!.id);
-  if (!out.replayed) await audit(pool, req, 'refund.issue', 'refund', out.refund.id, { returnId: req.params.id, amount: out.refund.amount_minor });
-  ok(res, out.refund, out.replayed ? 200 : 201);
+  const out = await refundReturn(req.params.id, req);
+  ok(res, out.refund, refundStatus(out.refund, out.replayed));
 }));
 
 /** Goodwill / manual refund (support). Requires Idempotency-Key: retries can never double-refund. */
@@ -54,7 +56,26 @@ returnsRouter.post('/refunds', authenticate, requirePermission('refund:issue'),
   validate(z.object({ orderId: z.string().uuid(), amountMinor: z.number().int().positive(), reason: z.string().trim().min(5).max(300) })), ah(async (req, res) => {
     const key = idempotencyKey(req);
     await loadOrderFor(req, req.body.orderId);
-    const out = await issueRefund({ ...req.body, actorId: req.user!.id, idempotencyKey: `manual:${req.user!.id}:${key}` });
-    if (!out.replayed) await audit(pool, req, 'refund.issue', 'refund', out.refund.id, { orderId: req.body.orderId, amount: req.body.amountMinor });
-    ok(res, out.refund, out.replayed ? 200 : 201);
+    const out = await issueRefund({ ...req.body, actorId: req.user!.id, idempotencyKey: `manual:${req.user!.id}:${key}`, req });
+    ok(res, out.refund, refundStatus(out.refund, out.replayed), { replayed: out.replayed });
   }));
+
+/** Refunds that still need a person: a second approver, or a check with the provider. */
+returnsRouter.get('/refunds', authenticate, requirePermission('refund:issue'), validate(paginationSchema, 'query'), ah(async (req, res) => {
+  const { page, pageSize } = req.query as any;
+  const where = `WHERE r.status IN ('AWAITING_APPROVAL','PENDING','UNKNOWN')`;
+  const total = (await query(`SELECT count(*)::int n FROM refunds r ${where}`)).rows[0].n;
+  const rows = await query(`SELECT r.id, r.order_id, r.return_id, r.amount_minor, r.currency, r.status, r.reason, r.created_by, r.created_at, o.order_number, u.full_name AS requested_by
+    FROM refunds r JOIN orders o ON o.id = r.order_id LEFT JOIN users u ON u.id = r.created_by ${where} ORDER BY r.created_at LIMIT $1 OFFSET $2`, [pageSize, (page - 1) * pageSize]);
+  ok(res, rows.rows, 200, pageMeta(page, pageSize, total));
+}));
+
+returnsRouter.post('/refunds/:id/decision', authenticate, requirePermission('refund:issue'), validate(z.object({ decision: z.enum(['APPROVE', 'REJECT']) })), ah(async (req, res) => {
+  const refund = await decideRefund(req.params.id, req.body.decision, req);
+  ok(res, refund, refund.status === 'PENDING' ? 202 : 200);
+}));
+
+returnsRouter.post('/refunds/:id/recheck', authenticate, requirePermission('refund:issue'), ah(async (req, res) => {
+  const refund = await recheckRefund(req.params.id, req);
+  ok(res, refund, refund.status === 'PENDING' ? 202 : 200);
+}));

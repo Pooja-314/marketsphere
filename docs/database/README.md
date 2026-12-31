@@ -73,7 +73,9 @@ erDiagram
 | Line totals are consistent | `CHECK (line_total = unit_price × quantity − discount)`; `fulfilled_qty`, `refunded_qty <= quantity` |
 | Never refund more than captured | `CHECK (payments.refunded_minor <= amount_minor)` |
 | One successful payment per order | partial unique index `payments(order_id) WHERE status='SUCCEEDED'` |
-| One refund per return | partial unique index `refunds(return_id) WHERE status <> 'FAILED'` |
+| One refund per return | partial unique index `refunds(return_id) WHERE status NOT IN ('FAILED','REJECTED')` |
+| Two people for refunds above 500 USD | `CHECK refunds_second_approver_check`, `CHECK (approved_by <> created_by)` (006) |
+| A return is `REFUNDED` only after a succeeded refund | trigger `returns_refunded_needs_refund` (006) |
 | Webhook events processed once | `UNIQUE (provider, event_id)` on `payment_events` and `shipping_events` |
 | One active cart per user | partial unique `carts(user_id) WHERE status='ACTIVE'` |
 | One open seller application per user | partial unique `seller_applications(user_id) WHERE status='PENDING'` |

@@ -112,6 +112,15 @@ async def test_failed_write_is_safe(client, fx):
     assert r.json()["data"]["state"] == "FAILED" and "failed safely" in r.json()["data"]["summary"]
 
 
+@pytest.mark.parametrize("status,state,words", [("AWAITING_APPROVAL", "ESCALATED", "not complete yet"), ("PENDING", "ESCALATED", "not complete yet"), ("UNKNOWN", "FAILED", "not confirmed")])
+async def test_a_refund_without_confirmation_is_never_reported_as_done(client, fx, status, state, words):
+    fx.approve_return("MS-100001")
+    fx.refund_status = status
+    run = await start(client, "approve the refund for MS-100001", h=headers("SUPPORT", "support"))
+    done = (await decide(client, run, "APPROVE", headers("SUPPORT", "support2"))).json()["data"]
+    assert done["state"] == state and words in done["summary"] and "Done" not in done["summary"] and "No partial changes" not in done["summary"]
+
+
 async def test_tool_permissions_and_argument_validation(fx):
     cust = UserContext(IDS["customer"], "CUSTOMER", None, "tok-customer")
     api = ExpressClient(cust)

@@ -36,7 +36,7 @@ Unpaid orders hold stock for `RESERVATION_TTL_SECONDS` (15 min). The worker runs
 |---|---|---|
 | Checkout | `UNIQUE (customer_id, idempotency_key)`; concurrent duplicate hits the unique index → fetch existing | same order, HTTP 200 |
 | Payment webhook | `UNIQUE (provider, event_id)` inbox insert in the processing tx; plus payment status re-check for re-emitted events with new ids | `{duplicate:true}`, no side effects |
-| Refund | Phase 1 reserves balance under the payment row lock + `UNIQUE idempotency_key`; provider called with the same key; phase 2 finalises; return refunds also have `UNIQUE (return_id)` | same refund id |
+| Refund | Balance, 15% goodwill and 500 USD checks run under the payment row lock, which also reserves the amount; provider called with the row's `UNIQUE idempotency_key`; the result is recorded once (lock order payment → refund); one open or successful refund per return | same refund id; a declined attempt gets a new row and key |
 | Shipment | `UNIQUE idempotency_key`; `fulfilled_qty + q <= quantity` guarded update | same shipment |
 | Carrier callback | `UNIQUE (provider, event_id)`; status rank prevents regressions from late events | ignored with reason |
 | Stock adjustment | ledger `UNIQUE idempotency_key` | same result, HTTP 200 |
