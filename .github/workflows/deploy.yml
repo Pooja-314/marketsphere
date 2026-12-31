@@ -18,7 +18,7 @@ jobs:
           - { name: web, file: infra/docker/web.Dockerfile, context: ., args: "NEXT_PUBLIC_API_URL=https://${{ vars.PROD_DOMAIN }}/api/v1" }
           - { name: ai-service, file: apps/ai-service/Dockerfile, context: apps/ai-service, args: "" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: t
         run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: { name: staging, url: "https://${{ vars.STAGING_DOMAIN }}" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Deploy to staging VM over SSH
         uses: appleboy/ssh-action@v1.2.0
         with:
